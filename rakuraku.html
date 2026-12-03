@@ -193,8 +193,14 @@
   .r-addph{margin-top:2px}
   /* 件数の表示は出さない */
   #tally{display:none !important}
-  /* 仕事内容は広めに */
+  /* 仕事内容は広めに。会社が2社以上なら「会社ごとに書く」に切り替えられる */
   .r-work{min-height:130px}
+  .w-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .seg.w-mode{margin-top:10px}
+  .seg.w-mode button{width:auto;padding:3px 11px}
+  .w-co{font-size:13px;font-weight:700;color:var(--ink);margin:10px 0 5px}
+  .w-list .r-work+.w-co{margin-top:12px}
+  .w-each .r-work{min-height:96px}
   /* iPhoneは16px未満の入力欄を押すと画面を拡大してしまうので、入力欄の文字は16pxにする */
   input[type=text],textarea,select,.dfield{font-size:16px}
 </style>
@@ -256,6 +262,11 @@
       </div>
 
       <div class="hrow">
+        <span class="fl">出張区分</span>
+        <div class="hlist"><select class="r-kind empty"><option value="">選んでください</option><option value="近距離出張">近距離出張</option><option value="遠距離出張">遠距離出張</option></select></div>
+      </div>
+
+      <div class="hrow">
         <span class="fl">出張日</span>
         <div class="hlist"><button type="button" class="dfield empty r-dates"></button></div>
       </div>
@@ -269,8 +280,11 @@
       <div class="r-legs"></div>
       <button type="button" class="pill r-addleg">＋ 移動を追加</button>
 
-      <span class="fl">仕事内容</span>
-      <textarea class="r-work" placeholder="〇〇社との打合せ、現場の立会い　など"></textarea>
+      <div class="w-top">
+        <span class="fl">仕事内容</span>
+        <div class="seg pay w-mode hide"><button type="button" class="on" data-v="all">まとめて書く</button><button type="button" data-v="each">会社ごとに書く</button></div>
+      </div>
+      <div class="w-list"></div>
 
       <span class="fl">写真添付</span>
       <div class="ph-list r-phlist"></div>
@@ -823,6 +837,7 @@
   }
   function refreshBill(row) {
     if (!row.querySelector('.r-bill')) { syncPeople(); return; }
+    renderWorks(row);   // 会社の数が変わったら、仕事内容の切り替えも出し入れする
     var cos = coNames(row), sel = row.querySelector('.r-bill'), cur = sel.value;
     row.querySelector('.r-billbox').classList.toggle('hide', cos.length < 2);
     sel.innerHTML = '';
@@ -846,10 +861,17 @@
     copyPeople(row);
     row.querySelector('.r-addco').onclick = function () { addLine(row, 'co', '').focus(); refreshBill(row); };
     row.querySelector('.r-addwho').onclick = function () { addLine(row, 'who', '').focus(); };
+    row.querySelector('.r-kind').onchange = function (e) {
+      e.target.classList.toggle('empty', !e.target.value);
+      e.target.classList.remove('bad');
+    };
     row.querySelector('.r-bill').onchange = function (e) {
       e.target.classList.toggle('empty', !e.target.value);
       e.target.classList.remove('bad');
     };
+    each(row.querySelectorAll('.w-mode button'), function (b) {
+      b.onclick = function () { row._wmode = b.getAttribute('data-v'); renderWorks(row); };
+    });
     refreshBill(row);
 
     bindField(row.querySelector('.r-dates'), 'multi', '日付を選ぶ（何日でも選べます）');
@@ -884,6 +906,47 @@
     each($('rows').children, function (r) { copyPeople(r); refreshBill(r); });
   }
 
+  /* ---------- 仕事内容（出張ごと） ----------
+     ふだんは1つの欄。会社が2社以上のときだけ「会社ごとに書く」に切り替えられる。
+     切り替えても、会社名を直しても、書いた内容は消さない */
+  function renderWorks(row) {
+    var list = row.querySelector('.w-list'), sw = row.querySelector('.w-mode');
+    row._wmemo = row._wmemo || {};
+    each(list.querySelectorAll('.r-work'), function (t) { row._wmemo[t.getAttribute('data-co')] = t.value; });
+    var cos = coNames(row), multi = cos.length > 1;
+    var eachCo = multi && row._wmode === 'each';
+    var keys = eachCo ? cos : [''];
+    sw.classList.toggle('hide', !multi);
+    each(sw.querySelectorAll('button'), function (b) { b.classList.toggle('on', b.getAttribute('data-v') === (eachCo ? 'each' : 'all')); });
+    list.classList.toggle('w-each', eachCo);
+    var now = [].map.call(list.querySelectorAll('.r-work'), function (t) { return t.getAttribute('data-co'); });
+    if (now.length && now.join('\n') === keys.join('\n')) return;   // 変わっていなければ作り直さない（入力中のカーソルを守る）
+    if (eachCo && now.length === keys.length && now[0] !== '') {
+      // 会社の数が同じで名前だけ変わった（会社名を打っている途中など）。書いた内容は残し、見出しだけ直す
+      var hs = list.querySelectorAll('.w-co'), ts = list.querySelectorAll('.r-work');
+      keys.forEach(function (co, i) {
+        hs[i].textContent = co;
+        ts[i].setAttribute('data-co', co);
+        ts[i].placeholder = co + 'での打合せ、現場の立会い　など';
+      });
+      return;
+    }
+    list.innerHTML = '';
+    keys.forEach(function (co) {
+      if (eachCo) {
+        var h = document.createElement('div');
+        h.className = 'w-co'; h.textContent = co;
+        list.appendChild(h);
+      }
+      var t = document.createElement('textarea');
+      t.className = 'r-work';
+      t.setAttribute('data-co', co);
+      t.placeholder = co ? co + 'での打合せ、現場の立会い　など' : '〇〇社との打合せ、現場の立会い　など';
+      t.value = row._wmemo[co] || '';
+      list.appendChild(t);
+    });
+  }
+
   /* ---------- 一括報告を楽にする ---------- */
 
   /* 畳んだときの1行。「出張日：11月19日・20日　品川」、2行目に仕事内容 */
@@ -900,7 +963,8 @@
     if (dates.length > 5) d += ' ほか' + (dates.length - 5) + '日';
     var miss = '<span class="s-miss">';
     var line1 = '出張日：' + (d || miss + '日付なし</span>') + '　' + (place ? esc(place) : miss + '出張先なし</span>');
-    var work = val(row.querySelector('.r-work').value).split('\n')[0];
+    var wt = row.querySelector('.r-work'), work = wt ? val(wt.value).split('\n')[0] : '';
+    if (work && wt.getAttribute('data-co')) work = wt.getAttribute('data-co') + '：' + work;
     var line2 = work ? esc(work) : miss + '仕事内容なし</span>';
     row.querySelector('.s-1').innerHTML = line1;
     row.querySelector('.s-2').innerHTML = line2;
@@ -1003,6 +1067,9 @@
       var place = row.querySelector('.r-place');
       if (!val(place.value)) bad(place, no + 'の出張先をご記入ください。');
 
+      var kind = row.querySelector('.r-kind');
+      if (!kind.value) bad(kind, no + 'の出張区分を選んでください。');
+
       var df = row.querySelector('.r-dates'), dates = getDates(df);
       if (!dates.length) bad(df, no + 'の出張日を選んでください。');
 
@@ -1049,8 +1116,11 @@
       });
       if (!row.querySelector('.r-legs').children.length) bad(row.querySelector('.r-addleg'), no + 'の移動を追加してください。');
 
-      var work = row.querySelector('.r-work');
-      if (!val(work.value)) bad(work, no + 'の仕事内容をご記入ください。');
+      var works = [].slice.call(row.querySelectorAll('.w-list .r-work'));
+      works.forEach(function (t) {
+        var co = t.getAttribute('data-co');
+        if (!val(t.value)) bad(t, no + 'の' + (co ? co + 'の' : '') + '仕事内容をご記入ください。');
+      });
 
       if (rows.length > 1) L.push((i ? '\n' : '') + '■' + no);
       if (cos.length === 1) L.push('会社名：' + cos[0]);
@@ -1058,6 +1128,7 @@
       if (whos.length === 1) L.push('出張者：' + whos[0]);
       else { L.push('出張者：'); whos.forEach(function (w) { L.push('・' + w); }); }
       L.push('出張先：' + val(place.value));
+      L.push('出張区分：' + kind.value);
       if (dates.length === 1) L.push('出張日：' + jp(dates[0]) + wd(dates[0]));
       else { L.push('出張日：'); dates.forEach(function (d) { L.push('・' + jp(d) + wd(d)); }); }
       // 在来線・車だけなら「移動手段：在来線」と1行に。飛行機・新幹線があれば区間ごとに1行
@@ -1074,7 +1145,12 @@
         L.push('移動手段：');
         legs.forEach(function (x) { L.push('・' + x.s); });   // 入力した順（行き→帰り）のまま
       }
-      L.push('仕事内容：' + val(work.value));
+      // 1つの欄なら「仕事内容：…」。会社ごとに書いたときは「仕事内容：」の下に【会社名】ごと
+      if (works.length === 1) L.push('仕事内容：' + val(works[0].value));
+      else {
+        L.push('仕事内容：');
+        works.forEach(function (t) { L.push('【' + t.getAttribute('data-co') + '】'); L.push(val(t.value)); });
+      }
 
       var shots = [];
       each(row.querySelectorAll('.ph-chip.ok'), function (c) { shots.push(c.getAttribute('data-url')); });
