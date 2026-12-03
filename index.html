@@ -456,14 +456,18 @@ body { background: #fff; }
 
     <!-- 出張報告 -->
     <div id="report" class="hide">
-      <span class="fl">書き方</span>
-      <div class="seg2" id="r_mode">
-        <div data-v="day">日ごとに報告</div>
-        <div class="on" data-v="all">まとめて報告</div>
+      <!-- 書き方は、会社が2社以上のときだけ出す（まとめて報告／会社ごとに報告） -->
+      <div id="r_modebox" class="hide">
+        <span class="fl">書き方</span>
+        <div class="seg2" id="r_mode">
+          <div class="on" data-v="all">まとめて報告</div>
+          <div data-v="co" id="r_modeco">会社ごとに報告</div>
+        </div>
       </div>
 
       <span class="fl" id="r_bodylabel">出張内容</span>
       <div id="r_days" class="hide"></div>
+      <div id="r_cos" class="hide"></div>
       <textarea id="r_all" placeholder="株式会社インフォランスを訪問し、担当者と節税提案について打合せ。&#10;役員報酬の見直しと旅費規程の整備について説明を受け、来期からの導入で合意した。&#10;必要書類は今月中にこちらから提出することになった。"></textarea>
 
       <span class="fl">AIによる申請サポート</span>
@@ -472,7 +476,7 @@ body { background: #fff; }
         <div class="on" data-v="off">不要</div>
       </div>
       <div class="hint" style="text-align:left;margin-top:6px" id="r_aihint">
-        ＊より詳細な出張報告を作成するために、AIが質問します。
+        ＊より詳細な出張報告書を作成するために、AIが質問します。
       </div>
 
       <span class="fl">写真</span>
@@ -1097,13 +1101,10 @@ body { background: #fff; }
         Array.prototype.forEach.call($('r_mode').children, function (x) { x.classList.remove('on'); });
         b.classList.add('on');
         rMode = b.getAttribute('data-v');
-        var day = (rMode === 'day');
-        $('r_days').classList.toggle('hide', !day);
-        $('r_all').classList.toggle('hide', day);
-        $('r_bodylabel').textContent = day ? '日ごとの出張内容' : '出張内容';
-        aiHint();
+        showMode();
       };
     });
+    renderCos();
 
     $('r_all').addEventListener('input', aiHint);
     Array.prototype.forEach.call($('r_days').querySelectorAll('textarea'), function (x) {
@@ -1123,11 +1124,61 @@ body { background: #fff; }
     $('report').classList.remove('hide');
   }
 
+  /* 書き方（日ごと／まとめて／会社ごと）に合わせて、欄の出し入れをする */
+  function showMode() {
+    Array.prototype.forEach.call($('r_mode').children, function (x) { x.classList.toggle('on', x.getAttribute('data-v') === rMode); });
+    $('r_days').classList.toggle('hide', rMode !== 'day');
+    $('r_cos').classList.toggle('hide', rMode !== 'co');
+    $('r_all').classList.toggle('hide', rMode === 'day' || rMode === 'co');
+    $('r_bodylabel').textContent = rMode === 'day' ? '日ごとの出張内容' : rMode === 'co' ? '会社ごとの出張内容' : '出張内容';
+    aiHint();
+  }
+  /* 会社ごとに報告する欄。旅費申請で入れた会社が2社以上のときだけ選べる。
+     会社名を直したり戻ったりしても、書いた内容は消さない */
+  var coMemo = {};
+  function renderCos() {
+    var box = $('r_cos');
+    if (!box) return;
+    Array.prototype.forEach.call(box.children, function (d) { coMemo[d.getAttribute('data-co')] = d.querySelector('textarea').value; });
+    var list = (window.__cos ? window.__cos() : []).filter(function (c, i, a) { return c && a.indexOf(c) === i; });
+    var multi = list.length > 1;
+    $('r_modebox').classList.toggle('hide', !multi);
+    if (!multi && rMode === 'co') rMode = 'all';
+    var now = Array.prototype.map.call(box.children, function (d) { return d.getAttribute('data-co'); });
+    if (now.join('\n') !== list.join('\n')) {
+      box.innerHTML = '';
+      list.forEach(function (co) {
+        var d = document.createElement('div');
+        d.className = 'day';
+        d.setAttribute('data-co', co);
+        d.innerHTML = '<div class="day-h"></div><textarea></textarea>';
+        d.querySelector('.day-h').textContent = co;
+        var t = d.querySelector('textarea');
+        t.placeholder = co + 'での打合せの内容、決まったことなど';
+        t.value = coMemo[co] || '';
+        t.addEventListener('input', aiHint);
+        box.appendChild(d);
+      });
+    }
+    showMode();
+  }
+  /* 会社ごとに書いた欄を「【会社名】＋本文」の並びにする（日ごとの【日付】と同じ書き方） */
+  function coBody() {
+    var out = [];
+    Array.prototype.forEach.call($('r_cos').children, function (d) {
+      var t = esc(d.querySelector('textarea').value);
+      if (t) out.push('【' + d.getAttribute('data-co') + '】\n' + t);
+    });
+    return out;
+  }
+
   /* 十分に書かれているか。空白を除いた字数で見る */
   var ENOUGH = 300;
   function reportBody() {
     var body = [];
-    if (rMode === 'day') {
+    if (rMode === 'co') {
+      body = coBody();
+    } else if (rMode === 'day') {
       Array.prototype.forEach.call($('r_days').children, function (box) {
         var t = esc(box.querySelector('textarea').value);
         if (!t) return;
@@ -1150,7 +1201,7 @@ body { background: #fff; }
     if (h) {
       h.textContent = (rAi === 'on' && !ask)
         ? '＊十分に書いていただいているので、質問はしません。'
-        : '＊より詳細な出張報告を作成するために、AIが質問します。';
+        : '＊より詳細な出張報告書を作成するために、AIが質問します。';
     }
     var note = $('r_note');
     if (note) {
@@ -1166,7 +1217,9 @@ body { background: #fff; }
     // 「不要」のとき、または十分に書かれているときは目印を付ける。受け取った側が質問を飛ばす
     if (rAi === 'off' || enough()) L.push('※質問不要');
     var body = [];
-    if (rMode === 'day') {
+    if (rMode === 'co') {
+      body = coBody();
+    } else if (rMode === 'day') {
       Array.prototype.forEach.call($('r_days').children, function (box) {
         var t = esc(box.querySelector('textarea').value);
         if (!t) return;
@@ -1254,7 +1307,7 @@ body { background: #fff; }
       $('expense').classList.add('hide');
       mode = 'report';
       if (!reportBuilt) { buildReport(); reportBuilt = true; }
-      else $('report').classList.remove('hide');
+      else { $('report').classList.remove('hide'); renderCos(); }
       $('title').textContent = '出張報告';
       if ($('ctxv').textContent) $('ctx').classList.remove('hide');
       $('ctx').classList.add('back');          // 帯を押したら旅費申請に戻れる
@@ -1402,6 +1455,7 @@ body { background: #fff; }
       });
     }
     function chatBody() {
+      if (rMode === 'co') return coBody().join('\n');
       if (rMode === 'day') {
         return Array.prototype.map.call($('r_days').querySelectorAll('textarea'), function (x) {
           return (x.value || '').trim();
@@ -1683,6 +1737,7 @@ body { background: #fff; }
     }
     return out;
   };
+  window.__cos = function () { return readList('co'); };   // 出張報告の「会社ごとに報告」で使う
   window.__rTail = function () {
     var w = $('r_photo');
     if (!w || !window.__photoLines) return [];
