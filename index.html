@@ -344,6 +344,10 @@ body { background: #fff; }
 #x_kaigai .phbtn { height: 40px; }
 #x_kaigai .ask2 { width: auto; height: auto; border: 0; background: none; padding: 6px 0 0; margin: 0;
   font-size: 12px; white-space: nowrap; font-weight: 600; color: #0A7A45; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+#x_kaigai .ask2 { display: block; }
+#x_kaigai .ask2 .ck { display: inline-block; width: 0; overflow: hidden; vertical-align: bottom; }
+#x_kaigai .ask2.on .ck { width: 1.2em; font-weight: 700; }
+#x_kaigai .ask2.on { font-weight: 700; }
 #x_kaigai .asked { margin-top: 6px; padding: 7px 10px; font-size: 12.5px; border-radius: 9px; }
 #x_kaigai .asked .nm { white-space: nowrap; }
 #x_kaigai .asked .nm small { display: inline; margin: 0 0 0 6px; }
@@ -2164,17 +2168,25 @@ body { background: #fff; }
     });
   }
 
+  /* 添付ボタンの下に、文字ボタンを2つ。「取得を依頼する」と「事前に依頼済み」。
+     押すと頭に✓が付く（どちらか1つだけ）。もう一度押すと外れる */
+  var preAsked = false;
   function askBox() {
     var box = $('x_ask');
     if (!box) return;
-    if (asked) {
-      box.innerHTML = '<div class="asked"><span>\u2713</span><span class="nm">取得を依頼済み' +
-        '<small>税込1,000円</small></span><span class="x">取り消す</span></div>';
-      box.querySelector('.x').onclick = function () { asked = false; askBox(); };
-    } else {
-      box.innerHTML = '<button type="button" class="ask2">見積りの取得を依頼する（税込1,000円）</button>';
-      box.querySelector('.ask2').onclick = function () { asked = true; askBox(); };
-    }
+    var L = [['ask', '見積りの取得を依頼する（税込1,000円）', asked], ['pre', '事前に見積りを依頼済み', preAsked]];
+    box.innerHTML = L.map(function (x) {
+      return '<button type="button" class="ask2' + (x[2] ? ' on' : '') + '" data-v="' + x[0] + '">' +
+             '<span class="ck">\u2713</span>' + x[1] + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.ask2'), function (b) {
+      b.onclick = function () {
+        var v = b.getAttribute('data-v');
+        if (v === 'ask') { asked = !asked; if (asked) preAsked = false; }
+        else { preAsked = !preAsked; if (preAsked) asked = false; }
+        askBox();
+      };
+    });
   }
 
   function start() {
@@ -2270,6 +2282,7 @@ body { background: #fff; }
   window.__xTail = function () {
     var o = oldTail ? oldTail() : [];
     if (asked) o.push('海外便の見積り：取得を依頼する（1,000円・税込）');
+    if (preAsked) o.push('海外便の見積り：事前に見積りを依頼済み');
     var mi = $('x_mitsu');
     if (mi && mi.querySelectorAll('.phs .t.done').length) {
       o.push('海外便の見積り：添付あり（' + mi.querySelectorAll('.phs .t.done').length + '件）');
