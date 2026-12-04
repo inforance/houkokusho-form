@@ -507,7 +507,7 @@ body { background: #fff; }
 
     <!-- 旅費申請を送ったあとに出す -->
     <button type="button" class="submit" id="send">この内容で送る</button>
-    <div class="hint" id="r_note">いただいた内容だけで報告書をお作りします。</div>
+    <div class="hint hide" id="r_note">いただいた内容だけで報告書をお作りします。</div>
   </main>
 </div>
 
@@ -1268,6 +1268,9 @@ body { background: #fff; }
     }
     setupCal();
     if (mode === 'report') buildReport(); else buildExpense();
+    // 旅費申請の画面では、押すと出張報告へ進む（まだ送らない）。報告だけ開いたときは送るボタン
+    $('send').textContent = (mode === 'report') ? 'この内容で送る' : '次へ（出張報告を書く）';
+    if ($('r_note')) $('r_note').classList.toggle('hide', mode !== 'report');
     $('form').classList.remove('hide');
 
     function failed(e) {
@@ -1331,7 +1334,7 @@ body { background: #fff; }
       $('title').textContent = '旅費申請';
       $('ctx').classList.add('hide');
       $('send').disabled = false;
-      $('send').textContent = 'この内容で送る';
+      $('send').textContent = '次へ（出張報告を書く）';   // 旅費申請の画面では、押すと出張報告へ進む（まだ送らない）
       $('send').classList.remove('hide');
       if ($('r_note')) $('r_note').classList.add('hide');
       window.scrollTo(0, 0);
