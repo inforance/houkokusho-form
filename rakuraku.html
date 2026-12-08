@@ -180,6 +180,12 @@
   .hrow>.hadd{flex:none;margin:0;padding:10px 0 0;font-size:12.5px;white-space:nowrap}
   .people{padding:10px 12px}
   .people .hrow:first-child{margin-top:0}
+  /* 前回の会社の候補。押すと会社名に足される */
+  .cochips{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:6px 0 2px calc(4.6em + 8px)}
+  .cochips .cc-l{width:100%;font-size:11.5px;color:#6E7B74}
+  .cochips button{max-width:100%;border:1px dashed #9CC5AE;background:#F2F8F4;color:#0A7A45;border-radius:14px;
+                  padding:4px 10px;font-size:12.5px;font-weight:700;font-family:inherit;cursor:pointer;
+                  text-align:left;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .row-b>.hrow:first-of-type{margin-top:12px}
   .l-pay.hrow{align-items:center;margin-top:9px}
   .l-pay.hrow>.fl{padding-top:0;width:3.4em}
@@ -220,6 +226,7 @@
         <div class="r-cos hlist"></div>
         <button type="button" class="pill hadd" id="p_addco" aria-label="会社を追加">＋追加</button>
       </div>
+      <div class="cochips hide" id="co_chips"></div>
       <div class="hrow">
         <span class="fl">出張者</span>
         <div class="r-whos hlist"></div>
@@ -433,6 +440,8 @@
       each($('people').querySelectorAll(sel), function (el) { var v = val(el.value); if (v && out.indexOf(v) < 0) out.push(v); });
       return out;
     };
+    var cosNow = pick('.r-co');
+    if (cosNow.length) o.lastCo = cosNow.slice(0, 12);   // 今回の会社の組み合わせ。次回はこれを全部入れる
     pick('.r-co').reverse().forEach(function (n) { o.co = [n].concat(o.co.filter(function (x) { return x !== n; })); });
     pick('.r-who').reverse().forEach(function (n) { o.pe = [n].concat(o.pe.filter(function (x) { return x !== n; })); });
     o.co = o.co.slice(0, 12); o.pe = o.pe.slice(0, 12);
@@ -904,6 +913,33 @@
   }
   function syncPeople() {
     each($('rows').children, function (r) { copyPeople(r); refreshBill(r); });
+    renderCoChips();
+  }
+  /* 前回までに使った会社を、押すだけで足せる候補にする（1社目だけ欄に入れて、ほかは候補）。
+     押した会社は候補から消え、×で消すとまた候補に戻る。最大6社 */
+  function renderCoChips() {
+    var box = document.getElementById('co_chips');
+    if (!box) return;
+    var m = people(), now = [];
+    Array.prototype.forEach.call($('people').querySelectorAll('.r-co'), function (el) { var v = (el.value || '').trim(); if (v) now.push(v); });
+    var cand = [];
+    (m.lastCo || []).concat(m.co || []).forEach(function (c) { if (c && now.indexOf(c) < 0 && cand.indexOf(c) < 0) cand.push(c); });
+    cand = cand.slice(0, 6);
+    box.innerHTML = '';
+    box.classList.toggle('hide', !cand.length);
+    if (!cand.length) return;
+    var l = document.createElement('span'); l.className = 'cc-l'; l.textContent = '前回の会社（押すと追加）';
+    box.appendChild(l);
+    cand.forEach(function (c) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = '＋ ' + c;
+      b.onclick = function () {
+        var empty = [].filter.call($('people').querySelectorAll('.r-co'), function (el) { return !(el.value || '').trim(); })[0];
+        if (empty) empty.value = c; else addLine($('people'), 'co', c);
+        syncPeople();
+      };
+      box.appendChild(b);
+    });
   }
 
   /* ---------- 仕事内容（出張ごと） ----------
@@ -1190,9 +1226,11 @@
   function start() {
     setupCal();
     var pp = people();   // 前回入れた会社名・出張者（出張報告のフォームで入れたものも含む）
-    addLine($('people'), 'co', pp.co[0] || '');
+    // 1社目だけ欄に入れる。前回いっしょに報告したほかの会社は、下に候補として出す
+    addLine($('people'), 'co', (pp.lastCo && pp.lastCo[0]) || pp.co[0] || '');
     addLine($('people'), 'who', pp.pe[0] || myName || pp.me || '');
     addRow();
+    renderCoChips();
     tally();
     // 直し始めたら、エラー表示と赤枠を消す
     document.addEventListener('input', function (e) {
