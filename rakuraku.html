@@ -951,7 +951,7 @@
     row._wmemo = row._wmemo || {};
     each(list.querySelectorAll('.r-work'), function (t) { row._wmemo[t.getAttribute('data-co')] = t.value; });
     var cos = coNames(row), multi = cos.length > 1;
-    var eachCo = multi && row._wmode === 'each';
+    var eachCo = multi && row._wmode !== 'all';   // 2社以上なら、最初から会社ごとの欄（「まとめて書く」を押したときだけ1つの欄）
     var keys = eachCo ? cos : [''];
     sw.classList.toggle('hide', !multi);
     each(sw.querySelectorAll('button'), function (b) { b.classList.toggle('on', b.getAttribute('data-v') === (eachCo ? 'each' : 'all')); });
