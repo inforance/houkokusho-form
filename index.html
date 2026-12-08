@@ -197,6 +197,12 @@
 .xwho .wrow:not(:first-child) { margin-top: 8px; }
 .xwho .xlab { flex: none; width: 4.6em; margin: 0; letter-spacing: .02em; align-self: flex-start; padding-top: 13px; }
 .xwho .wlist { flex: 1; min-width: 0; }
+/* 前回の会社の候補。押すと会社に足される */
+.cochips{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:6px 0 2px calc(4.6em + 8px)}
+  .cochips .cc-l{width:100%;font-size:11.5px;color:#6E7B74}
+  .cochips button{max-width:100%;border:1px dashed #9CC5AE;background:#F2F8F4;color:#0A7A45;border-radius:14px;
+                  padding:4px 10px;font-size:12.5px;font-weight:700;font-family:inherit;cursor:pointer;
+                  text-align:left;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .xwho .who { margin-bottom: 6px; }
 .xwho .who:last-child { margin-bottom: 0; }
 .xwho .wlist > .dfield, .xwho .wlist > select, .xwho .wlist > input { width: 100%; }
@@ -385,6 +391,7 @@ body { background: #fff; }
           <div class="wlist" id="x_cos"></div>
           <button type="button" class="add wadd" id="x_coAdd" aria-label="会社を追加">＋追加</button>
         </div>
+        <div class="cochips hide" id="x_cochips"></div>
         <div class="wrow">
           <div class="xlab">出張者</div>
           <div class="wlist" id="x_pes"></div>
@@ -1647,10 +1654,37 @@ body { background: #fff; }
     if (cos.indexOf(cur) >= 0) sel.value = cur;
     else sel.selectedIndex = Math.min(idx, cos.length - 1);
   }
+  /* 前回までに使った会社を、押すだけで足せる候補にする（1社目だけ欄に入れて、ほかは候補）。
+     押した会社は候補から消え、×で消すとまた候補に戻る。最大6社 */
+  function renderCoChips() {
+    var box = document.getElementById('x_cochips');
+    if (!box) return;
+    var m = mem, now = [];
+    Array.prototype.forEach.call(lineBox('co').querySelectorAll('input'), function (el) { var v = (el.value || '').trim(); if (v) now.push(v); });
+    var cand = [];
+    (m.lastCo || []).concat(m.co || []).forEach(function (c) { if (c && now.indexOf(c) < 0 && cand.indexOf(c) < 0) cand.push(c); });
+    cand = cand.slice(0, 6);
+    box.innerHTML = '';
+    box.classList.toggle('hide', !cand.length);
+    if (!cand.length) return;
+    var l = document.createElement('span'); l.className = 'cc-l'; l.textContent = '前回の会社（押すと追加）';
+    box.appendChild(l);
+    cand.forEach(function (c) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = '＋ ' + c;
+      b.onclick = function () {
+        var empty = [].filter.call(lineBox('co').querySelectorAll('input'), function (el) { return !(el.value || '').trim(); })[0];
+        if (empty) empty.value = c; else addLine('co', c);
+        sync();
+      };
+      box.appendChild(b);
+    });
+  }
   /* 入力されている顔ぶれを読み直して、費用の負担の出し入れをする */
   function sync() {
     cos = readList('co');
     pes = readList('pe');
+    renderCoChips();
     var b = $('x_burden');
     if (cos.length >= 2) {
       b.classList.remove('hide');
@@ -1695,7 +1729,8 @@ body { background: #fff; }
 
   function start() {
     if (!$('x_cos')) return;
-    addLine('co', mem.co[0] || '');
+    // 1社目だけ欄に入れる。前回いっしょに報告したほかの会社は、下に候補として出す
+    addLine('co', (mem.lastCo && mem.lastCo[0]) || mem.co[0] || '');
     addLine('pe', mem.pe[0] || mem.me || '');
     $('x_coAdd').onclick = function () { addLine('co', '').focus(); sync(); };
     $('x_peAdd').onclick = function () { addLine('pe', '').focus(); sync(); };
@@ -1783,6 +1818,7 @@ body { background: #fff; }
     });
     mem.co = mem.co.slice(0, 12);
     mem.pe = mem.pe.slice(0, 12);
+    if (cos.length) mem.lastCo = cos.slice(0, 12);   // 今回の会社の組み合わせ。次回はこれを全部入れる
     save();
     return out;
   };
