@@ -916,14 +916,15 @@
     renderCoChips();
   }
   /* 前回までに使った会社を、押すだけで足せる候補にする（1社目だけ欄に入れて、ほかは候補）。
-     押した会社は候補から消え、×で消すとまた候補に戻る。最大6社 */
+     押した会社は候補から消え、×で消すとまた候補に戻る。最大6社。候補は前回の報告の会社だけ */
   function renderCoChips() {
     var box = document.getElementById('co_chips');
     if (!box) return;
     var m = people(), now = [];
     Array.prototype.forEach.call($('people').querySelectorAll('.r-co'), function (el) { var v = (el.value || '').trim(); if (v) now.push(v); });
     var cand = [];
-    (m.lastCo || []).concat(m.co || []).forEach(function (c) { if (c && now.indexOf(c) < 0 && cand.indexOf(c) < 0) cand.push(c); });
+    // 候補は前回の報告の会社だけ（昔の会社は出さない）
+    (m.lastCo || []).forEach(function (c) { if (c && now.indexOf(c) < 0 && cand.indexOf(c) < 0) cand.push(c); });
     cand = cand.slice(0, 6);
     box.innerHTML = '';
     box.classList.toggle('hide', !cand.length);
