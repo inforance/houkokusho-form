@@ -1112,6 +1112,7 @@ body { background: #fff; }
         Array.prototype.forEach.call($('r_mode').children, function (x) { x.classList.remove('on'); });
         b.classList.add('on');
         rMode = b.getAttribute('data-v');
+        rTouched = true;   // 自分で選んだら、あとから勝手に切り替えない
         showMode();
       };
     });
@@ -1147,6 +1148,7 @@ body { background: #fff; }
   /* 会社ごとに報告する欄。旅費申請で入れた会社が2社以上のときだけ選べる。
      会社名を直したり戻ったりしても、書いた内容は消さない */
   var coMemo = {};
+  var rTouched = false;   // 書き方を自分で選んだか。選ぶまでは、2社以上なら「会社ごとに報告」
   function renderCos() {
     var box = $('r_cos');
     if (!box) return;
@@ -1155,6 +1157,7 @@ body { background: #fff; }
     var multi = list.length > 1;
     $('r_modebox').classList.toggle('hide', !multi);
     if (!multi && rMode === 'co') rMode = 'all';
+    if (multi && !rTouched) rMode = 'co';   // 2社以上なら、最初から会社ごとの欄を出す
     var now = Array.prototype.map.call(box.children, function (d) { return d.getAttribute('data-co'); });
     if (now.join('\n') !== list.join('\n')) {
       box.innerHTML = '';
@@ -1240,6 +1243,16 @@ body { background: #fff; }
     } else {
       var a = esc($('r_all').value);
       if (a) body.push(a);
+    }
+    if (rMode === 'co') {
+      // 会社ごとに書くときは、全部の会社の欄が埋まっていないと送れない
+      var emptyBox = Array.prototype.filter.call($('r_cos').children, function (d) { return !esc(d.querySelector('textarea').value); });
+      if (emptyBox.length) {
+        // 空いている会社の欄を赤枠にして、最初の欄まで画面を動かす（書き始めると赤枠は消える）
+        emptyBox.forEach(function (d) { d.querySelector('textarea').classList.add('bad'); });
+        emptyBox[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return { err: emptyBox.map(function (d) { return d.getAttribute('data-co'); }).join('・') + 'の出張内容をご記入ください。' };
+      }
     }
     if (!body.length) return { err: '出張内容をご記入ください。' };
     L.push('出張内容：');
