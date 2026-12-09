@@ -71,6 +71,8 @@
   .submit:disabled{background:#A9BFB4}
   .err{color:var(--warn);font-size:13px;margin-top:12px;text-align:center;min-height:1em}
   .bad{outline:2px solid var(--warn) !important;outline-offset:-2px}
+  /* 画像をドラッグしている間、落とす先を光らせる */
+  .dropping{outline:2px dashed var(--brand) !important;outline-offset:4px;background:var(--brand-lt) !important;border-radius:12px}
 
   /* 日付を選ぶボタン（タップでカレンダー） */
   .dfield{width:100%;border:1px solid var(--line);border-radius:9px;padding:7px 28px 7px 12px;min-height:40px;
@@ -397,8 +399,17 @@
     var btn = $('readimg'), file = $('readfile'), note = $('readnote'), label = btn.textContent, base = note.textContent;
     btn.onclick = function () { file.click(); };
     file.onchange = function () {
-      var files = Array.prototype.slice.call(file.files || []).slice(0, 4);
+      var picked = Array.prototype.slice.call(file.files || []);
       file.value = '';
+      readFiles(picked);
+    };
+    // PCでは、画像をページに落とすか、Ctrl+V で貼り付けても読み取る
+    setupDrop(/^image\//, function () {
+      if (btn.disabled || document.body.classList.contains('sent')) return null;
+      return { el: btn, fn: readFiles };
+    });
+    function readFiles(picked) {
+      var files = picked.slice(0, 4);
       if (!files.length) return;
       btn.disabled = true; btn.textContent = '読み取り中…（数秒かかります）';
       note.className = 'readnote'; note.textContent = base;
@@ -428,7 +439,44 @@
         $('legs').scrollIntoView({ block: 'start', behavior: 'smooth' });
       };
       next(0);
-    };
+    }
+  }
+
+  /* ---------- PC：画像をドラッグして離す・Ctrl+V で貼り付ける ----------
+     pick(要素) は、落とした場所（貼り付けのときは null）から { el: 光らせる枠, fn: 受け取る処理 } を返す */
+  function dtFiles(e) { var t = e.dataTransfer && e.dataTransfer.types; return !!t && [].indexOf.call(t, 'Files') >= 0; }
+  function okFiles(list, re) { return [].filter.call(list || [], function (f) { return re.test(f.type || ''); }); }
+  function setupDrop(re, pick) {
+    var cur = null;
+    var mark = function (el) { if (cur && cur !== el) cur.classList.remove('dropping'); cur = el; if (el) el.classList.add('dropping'); };
+    document.addEventListener('dragover', function (e) {
+      if (!dtFiles(e)) return;
+      e.preventDefault();   // 画面の外に落としても、ブラウザがファイルを開いて入力が消えないように
+      var t = pick(e.target);
+      e.dataTransfer.dropEffect = t ? 'copy' : 'none';
+      mark(t ? t.el : null);
+    });
+    document.addEventListener('dragleave', function (e) { if (!e.relatedTarget) mark(null); });
+    document.addEventListener('drop', function (e) {
+      if (!dtFiles(e)) return;
+      e.preventDefault();
+      var t = pick(e.target);
+      mark(null);
+      var fs = okFiles(e.dataTransfer.files, re);
+      if (t && fs.length) t.fn(fs);
+    });
+    document.addEventListener('paste', function (e) {
+      var cd = e.clipboardData;
+      if (!cd) return;
+      var fs = okFiles(cd.files, re);
+      if (!fs.length) return;
+      var a = document.activeElement;
+      if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && String(cd.getData('text') || '').trim()) return;   // 文字の貼り付けは邪魔しない
+      var t = pick(null);
+      if (!t) return;
+      e.preventDefault();
+      t.fn(fs);
+    });
   }
 
   /* 送る文を作る。足りない欄は赤枠で止める */
