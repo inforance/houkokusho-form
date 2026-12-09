@@ -1681,8 +1681,6 @@ body { background: #fff; }
     box.innerHTML = '';
     box.classList.toggle('hide', !cand.length);
     if (!cand.length) return;
-    var l = document.createElement('span'); l.className = 'cc-l'; l.textContent = '前回の会社（押すと追加）';
-    box.appendChild(l);
     cand.forEach(function (c) {
       var b = document.createElement('button');
       b.type = 'button'; b.textContent = '＋ ' + c;
