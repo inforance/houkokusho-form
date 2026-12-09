@@ -2227,7 +2227,7 @@ body { background: #fff; }
   function askBox() {
     var box = $('x_ask');
     if (!box) return;
-    var L = [['ask', '見積りの取得を依頼する（税込1,000円）', asked], ['pre', '事前に見積りを依頼済み', preAsked]];
+    var L = [['ask', '見積りの取得を依頼する', asked], ['pre', '事前に見積りを依頼済み', preAsked]];
     box.innerHTML = L.map(function (x) {
       return '<button type="button" class="ask2' + (x[2] ? ' on' : '') + '" data-v="' + x[0] + '">' +
              '<span class="ck">\u2713</span>' + x[1] + '</button>';
@@ -2334,7 +2334,7 @@ body { background: #fff; }
   var oldTail = window.__xTail;
   window.__xTail = function () {
     var o = oldTail ? oldTail() : [];
-    if (asked) o.push('海外便の見積り：取得を依頼する（1,000円・税込）');
+    if (asked) o.push('海外便の見積り：取得を依頼する');
     if (preAsked) o.push('海外便の見積り：事前に見積りを依頼済み');
     var mi = $('x_mitsu');
     if (mi && mi.querySelectorAll('.phs .t.done').length) {
