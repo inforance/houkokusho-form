@@ -172,7 +172,9 @@
 #expense input[type=text], #expense .dfield, #expense select { min-height: 46px; font-size: 16px; border-radius: 11px; padding-top: 9px; padding-bottom: 9px; }
 #report input[type=text], #report textarea { font-size: 16px; border-radius: 12px; padding: 13px 15px; }
 #report textarea { min-height: 120px; line-height: 1.75; }
-#report textarea#r_all { min-height: 250px; }
+#report textarea#r_all { min-height: 400px; }
+/* 会社ごとの欄も、たくさん書けるように広めに */
+#report #r_cos textarea { min-height: 240px; }
 /* 例文は、打ち込む文字より小さくして、例だと分かるようにする */
 #report textarea::placeholder { font-size: 13.5px; line-height: 1.7; }
 #report input[type=text] { min-height: 46px; padding-top: 9px; padding-bottom: 9px; }
@@ -348,6 +350,10 @@ body { background: #fff; }
 #expense .xwho .who { margin-bottom: 5px; }
 /* 海外便の見積り。添付ボタンの下に、依頼は1行の文字ボタンで */
 #x_kaigai .phbtn { height: 40px; }
+/* 旅費申請・出張報告の写真添付は、点線の大きな枠をやめて「＋ 移動を追加」と同じ文字だけのボタンにする */
+#e_photo .phbtn, #r_photo .phbtn { width: auto; height: auto; border: none; background: none; padding: 7px 2px; font-size: 13.5px;
+  justify-content: flex-start; gap: 4px; cursor: pointer; }
+#e_photo .phs .more, #r_photo .phs .more { border: none; padding: 7px 2px; font-size: 13.5px; cursor: pointer; }
 #x_kaigai .ask2 { width: auto; height: auto; border: 0; background: none; padding: 6px 0 0; margin: 0;
   font-size: 12px; white-space: nowrap; font-weight: 600; color: #0A7A45; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 #x_kaigai .ask2 { display: block; }
@@ -481,10 +487,12 @@ body { background: #fff; }
       <div id="r_cos" class="hide"></div>
       <textarea id="r_all" placeholder="株式会社インフォランスを訪問し、担当者と節税提案について打合せ。&#10;役員報酬の見直しと旅費規程の整備について説明を受け、来期からの導入で合意した。&#10;必要書類は今月中にこちらから提出することになった。"></textarea>
 
-      <span class="fl">AIによる申請サポート</span>
-      <div class="seg2 pill2" id="r_ai">
-        <div data-v="on">必要</div>
-        <div class="on" data-v="off">不要</div>
+      <div style="display:flex;align-items:center;gap:12px;margin-top:14px">
+        <span class="fl" style="margin:0">AI申請サポート</span>
+        <div class="seg2 pill2" id="r_ai">
+          <div data-v="on">必要</div>
+          <div class="on" data-v="off">不要</div>
+        </div>
       </div>
       <div class="hint" style="text-align:left;margin-top:6px" id="r_aihint">
         ＊より詳細な出張報告書を作成するために、AIが質問します。
@@ -1996,7 +2004,7 @@ body { background: #fff; }
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'phbtn';
-    btn.textContent = '\uD83D\uDCCE\u3000' + (wrap.getAttribute('data-btn') || '写真を添付');
+    btn.textContent = '\uD83D\uDCCE ' + (wrap.getAttribute('data-btn') || '写真を添付');
     btn.onclick = function () { inp.click(); };
     wrap.appendChild(btn);
     var phs = document.createElement('div');
@@ -2622,7 +2630,7 @@ body { background: #fff; }
     '.s-fold{display:none}' +
     '.card.folded>.s-fold{display:flex;margin-top:0}' +
     '.s-fold{width:100%;border:none;background:transparent;text-align:left;font-family:inherit;padding:11px 14px 11px 20px;cursor:pointer;align-items:center;gap:8px}' +
-    '.s-fold .f-1{flex:1;min-width:0;font-size:16px;font-weight:400;color:#1B2320;line-height:1.5}' +
+    '.s-fold .f-1{flex:1;min-width:0;font-size:16px;font-weight:400;color:#1B2320;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
     '.s-fold .f-1 b{font-weight:400;margin-right:.7em;white-space:nowrap}' +
     '.s-fold .f-1 b:last-child{margin-right:0}' +
     '.s-fold .f-1 i{font-style:normal;font-size:13px;color:#6E7B74;margin-right:.7em;white-space:nowrap}' +
@@ -2671,7 +2679,7 @@ body { background: #fff; }
         var d = c.querySelector('.h-period'), nm = c.querySelector('.h-name');
         var t = '<i>' + h(no(c)) + '</i><b>' + h(span(d.getAttribute('data-from'), d.getAttribute('data-to') || d.getAttribute('data-from'))) + '</b>';
         var name = (nm && !nm.classList.contains('hide')) ? tx(nm) : '';
-        if (name) t += '<b style="white-space:normal">' + h(name) + '</b>';
+        if (name) t += '<b>' + h(name) + '</b>';
         return t;
       } }
   ].filter(function (k) { return !!k.box; });
