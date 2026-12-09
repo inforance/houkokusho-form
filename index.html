@@ -98,7 +98,7 @@
   .mini{display:block;font-size:11px;color:var(--dim);font-weight:700}
   .card>.mini+*{margin-top:4px}
   /* 自動で入った欄（さわると元の色に戻る） */
-  .auto,.segb.auto{background:#FFF6D8 !important}
+  /* 自動で入った欄の印（.auto）は、見た目には出さない */
   .bad{outline:2px solid #B26B5E !important;outline-offset:-2px}
   /* 往復ボタン */
   .rt{width:100%;border:1.5px solid var(--brand);background:var(--white);color:var(--brand);
@@ -283,7 +283,7 @@
 
 
 /* 便名がまだのとき */
-#e_segs .s-name.need { border-color: #D98C00 !important; background: #FFFBF2 !important; }
+#e_segs .s-name.need, #e_stays .h-name.need { outline: 2px solid #B26B5E !important; outline-offset: -2px; }
 
 /* 移動手段はプルダウン。もとのボタンは裏で使うので隠すだけ */
 #e_segs .s-mean { display: none !important; }
@@ -2302,23 +2302,45 @@ body { background: #fff; }
       alert('出張区分を選んでください。');
       return;
     }
-    /* 便名が空のまま送ろうとしたら、一度だけ確かめる */
+    /* 自分で立て替えた（支払が個人の）のに、便名・ホテル名が空なら、一度だけ確かめる。そのまま進むこともできる */
     var miss = [];
+    var isMe = function (c, q) { var on = c.querySelector(q + ' .on'); return !!on && on.getAttribute('data-v') === '個人'; };
     var segs = $('e_segs');
     if (segs) Array.prototype.forEach.call(segs.children, function (c, i) {
       var on = c.querySelector('.s-mean .on');
       var m = on ? on.getAttribute('data-v') : '';
-      if (['飛行機', '新幹線'].indexOf(m) < 0) return;
-      // 便名を聞いているときだけ確かめる。法人・支払なしは精算書に出ないので聞いていない
+      if (['飛行機', '新幹線'].indexOf(m) < 0 || !isMe(c, '.s-pay')) return;
       var air = c.querySelector('.s-air');
       if (air && air.classList.contains('hide')) return;
       var nm = c.querySelector('.s-name');
-      if (nm && !(nm.value || '').trim()) { nm.classList.add('need'); miss.push('移動' + (i + 1)); }
+      if (nm && !(nm.value || '').trim()) { nm.classList.remove('need'); nm.classList.add('need'); miss.push('移動' + String.fromCharCode(0x2460 + i) + 'の' + (m === '新幹線' ? '列車名' : '便名')); }
     });
-    if (miss.length) {
-      var ok = confirm(miss.join('・') + ' の便名が未入力です。\n\nこのまま送っても、あとでLINEからお伺いします。\n送信しますか？');
-      if (!ok) { e.stopPropagation(); e.preventDefault(); }
+    var stays = $('e_stays'), sbox = $('e_staybox');
+    if (stays && !(sbox && sbox.classList.contains('hide'))) Array.prototype.forEach.call(stays.children, function (c, i) {
+      if (!isMe(c, '.h-pay')) return;
+      var hn = c.querySelector('.h-name');
+      if (hn && !hn.classList.contains('hide') && !(hn.value || '').trim()) { hn.classList.remove('need'); hn.classList.add('need'); miss.push('宿泊' + String.fromCharCode(0x2460 + i) + 'のホテル名'); }
+    });
+    /* お知らせは「次へ」のすぐ上に出し、ボタンを「このまま次へ進む」に変える。もう一度押したら、そのまま進む */
+    var wb = $('x_warn'), sb = $('send');
+    var hideWarn = function () {
+      if (wb) wb.classList.add('hide');
+      if (sb.getAttribute('data-label')) { sb.textContent = sb.getAttribute('data-label'); sb.removeAttribute('data-label'); }
+    };
+    if (!miss.length) { hideWarn(); return; }
+    var key = miss.join('、');
+    if (wb && !wb.classList.contains('hide')) { hideWarn(); return; }   // 「このまま次へ進む」を押した
+    if (!wb) {
+      wb = document.createElement('div');
+      wb.id = 'x_warn';
+      wb.style.cssText = 'background:#FBEDE9;color:#8C4A3C;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:700;line-height:1.6;margin:14px 0 -4px';
+      sb.parentNode.insertBefore(wb, sb);
     }
+    wb.textContent = key + 'が未入力です。このまま進めますか？';
+    wb.classList.remove('hide');
+    if (!sb.getAttribute('data-label')) sb.setAttribute('data-label', sb.textContent);
+    sb.textContent = 'このまま次へ進む';
+    e.stopPropagation(); e.preventDefault();
   }, true);
 
   /* 送信文に足すもの */
@@ -2420,6 +2442,7 @@ body { background: #fff; }
   }
 
   function setup() {
+    return;   // 見出しで開け閉めするボタン（▾）は使わない。移動・宿泊は1件ずつ畳む
     var ex = $('expense');
     if (!ex) return;
     Array.prototype.forEach.call(ex.querySelectorAll('span.fl'), function (fl) {
@@ -2583,6 +2606,135 @@ body { background: #fff; }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
+})();
+</script>
+
+<script>
+/* 入れ終わった移動・宿泊は1行に畳む。次を足したとき・往復にしたとき・その欄の外を押したときに畳む。
+   「直す」で開く（同じ欄のほかは畳む）。畳んだものに赤枠が付いたら（送る前の確認で引っかかったら）自動で開く */
+(function () {
+  var segBox = document.getElementById('e_segs'), stayBox = document.getElementById('e_stays');
+  if (!segBox) return;
+  var st = document.createElement('style');
+  st.textContent =
+    '#expense .card.folded,.card.folded{padding:0;overflow:hidden}' +
+    '.card.folded>*:not(.s-fold){display:none!important}' +
+    '.s-fold{display:none}' +
+    '.card.folded>.s-fold{display:flex;margin-top:0}' +
+    '.s-fold{width:100%;border:none;background:transparent;text-align:left;font-family:inherit;padding:11px 14px 11px 20px;cursor:pointer;align-items:center;gap:8px}' +
+    '.s-fold .f-1{flex:1;min-width:0;font-size:16px;font-weight:400;color:#1B2320;line-height:1.5}' +
+    '.s-fold .f-1 b{font-weight:400;margin-right:.7em;white-space:nowrap}' +
+    '.s-fold .f-1 b:last-child{margin-right:0}' +
+    '.s-fold .f-1 i{font-style:normal;font-size:13px;color:#6E7B74;margin-right:.7em;white-space:nowrap}' +
+    '.s-fold .f-miss{color:#C27C00}' +
+    '.s-fold .f-edit{flex:none;font-size:12.5px;font-weight:700;color:#0A7A45}';
+  document.head.appendChild(st);
+
+  var on = function (card, q) { var b = card.querySelector(q + ' .on'); return b ? b.getAttribute('data-v') : ''; };
+  var tx = function (el) { return el ? String(el.value || '').trim() : ''; };
+  var shown = function (el) { return !!el && !el.classList.contains('hide'); };
+  var h = function (t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var md = function (iso) { var m = String(iso).match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? { m: +m[1], d: +m[2] } : null; };
+  /* 12月16日〜18日（月をまたぐときは 12月30日〜1月2日） */
+  function span(f, t) {
+    var a = md(f), b = md(t);
+    if (!a) return '';
+    var s = a.m + '月' + a.d + '日';
+    if (!b || f === t) return s;
+    return s + '〜' + (b.m === a.m ? '' : b.m + '月') + b.d + '日';
+  }
+  var no = function (card) { return (card.querySelector('.card-h b') || {}).textContent || ''; };
+
+  var KINDS = [
+    { box: segBox, needTouch: false,
+      ready: function (c) { return !!on(c, '.s-mean'); },
+      /* 移動①　12月16日　新幹線　東京→新大阪（日付・発着は入っているときだけ） */
+      line: function (c) {
+        var d = c.querySelector('.s-date');
+        var askDate = shown(c.querySelector('.s-daybox'));
+        var date = (askDate && d && !d.classList.contains('empty')) ? h(d.textContent.trim()) : (askDate ? '<span class="f-miss">日付なし</span>' : '');
+        var a = '', b = '';
+        if (shown(c.querySelector('.s-routebox'))) { a = tx(c.querySelector('.s-from')); b = tx(c.querySelector('.s-to')); }
+        var t = '<i>' + h(no(c)) + '</i>' + (date ? '<b>' + date + '</b>' : '') + '<b>' + h(on(c, '.s-mean')) + '</b>';
+        if (a || b) t += '<b>' + h(a || '？') + '→' + h(b || '？') + '</b>';
+        return t;
+      } },
+    { box: stayBox, needTouch: true,   // 宿泊は出張期間から自動で作られるので、触るまでは畳まない
+      // 宿泊期間が入っていて、ホテル名も入っている（聞いていないときは不要）ものだけ畳む
+      ready: function (c) {
+        var d = c.querySelector('.h-period'), nm = c.querySelector('.h-name');
+        if (!(d && d.getAttribute('data-from'))) return false;
+        return !(nm && !nm.classList.contains('hide') && !tx(nm));
+      },
+      /* 宿泊①　12月16日〜18日　ホテル名（ホテル名は入っているときだけ） */
+      line: function (c) {
+        var d = c.querySelector('.h-period'), nm = c.querySelector('.h-name');
+        var t = '<i>' + h(no(c)) + '</i><b>' + h(span(d.getAttribute('data-from'), d.getAttribute('data-to') || d.getAttribute('data-from'))) + '</b>';
+        var name = (nm && !nm.classList.contains('hide')) ? tx(nm) : '';
+        if (name) t += '<b style="white-space:normal">' + h(name) + '</b>';
+        return t;
+      } }
+  ].filter(function (k) { return !!k.box; });
+
+  function setup(K) {
+    var box = K.box;
+    function summary(c) { var f = c.querySelector('.s-fold .f-1'); if (f) f.innerHTML = K.line(c); }
+    function fold(c) {
+      if ((K.needTouch && !c._touched) || !K.ready(c) || c.querySelector('.bad')) return;
+      prep(c); summary(c); c.classList.add('folded');
+    }
+    function open(c) {
+      Array.prototype.forEach.call(box.children, function (x) { if (x !== c) fold(x); });
+      c.classList.remove('folded');
+      c.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    function prep(c) {
+      if (c.querySelector('.s-fold')) return;
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 's-fold';
+      b.innerHTML = '<span class="f-1"></span><span class="f-edit">直す</span>';
+      b.onclick = function () { open(c); };
+      var head = c.querySelector('.card-h');
+      c.insertBefore(b, head ? head.nextSibling : c.firstChild);
+      var rt = c.querySelector('.s-rt');   // 往復にしたら、行き（移動①）は畳む
+      if (rt) rt.addEventListener('click', function () {
+        setTimeout(function () { if (/✓/.test(rt.textContent)) fold(c); }, 60);
+      });
+    }
+    Array.prototype.forEach.call(box.children, prep);
+    new MutationObserver(function (list) {
+      list.forEach(function (r) {
+        if (r.type === 'childList') {
+          if (r.target !== box) return;   // 移動・宿泊そのものが増えた・減ったときだけ
+          Array.prototype.forEach.call(r.addedNodes, function (n) {
+            if (n.nodeType !== 1 || !n.classList.contains('card')) return;
+            prep(n);
+            Array.prototype.forEach.call(box.children, function (x) { if (x !== n) fold(x); });   // 次を足したら、前は畳む
+          });
+          if (r.removedNodes.length) Array.prototype.forEach.call(box.children, function (x) { if (x.classList.contains('folded')) summary(x); });
+        } else if (r.target.classList && (r.target.classList.contains('bad') || (r.target.classList.contains('need') && r.oldValue && r.oldValue.indexOf('need') < 0))) {
+          var c = r.target.closest && r.target.closest('.card');
+          if (c && c.parentNode === box && c.classList.contains('folded')) c.classList.remove('folded');   // 直すところがあれば開く
+        }
+      });
+    }).observe(box, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['class'] });
+    box.addEventListener('input', function (e) { if (e.target.classList) e.target.classList.remove('need'); }, true);
+    // その欄の外（写真・次へ など）を押したら、入れ終わったものは最後の1つも畳む。カレンダーの中は除く
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!t || !t.closest || !document.body.contains(t) || t.closest('.sheet') || t.closest('#send')) return;   // 「次へ」は除く（入れ忘れの確認で開いた欄を閉じないため）
+      var c = t.closest('.card');
+      if (c && c.parentNode === box) c._touched = true;
+      Array.prototype.forEach.call(box.children, function (x) { if (x !== c && !x.classList.contains('folded')) fold(x); });
+    }, true);
+    box.addEventListener('input', function (e) { var c = e.target.closest && e.target.closest('.card'); if (c) c._touched = true; }, true);
+    box.addEventListener('change', function (e) { var c = e.target.closest && e.target.closest('.card'); if (c) c._touched = true; }, true);
+    // 出張期間を変えると日付が入れ替わるので、畳んである行も書き直す
+    document.addEventListener('click', function () {
+      setTimeout(function () { Array.prototype.forEach.call(box.children, function (x) { if (x.classList.contains('folded')) summary(x); }); }, 0);
+    }, true);
+  }
+  KINDS.forEach(setup);
 })();
 </script>
 
