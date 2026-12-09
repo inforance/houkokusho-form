@@ -383,6 +383,12 @@
       if (x.to) w.querySelector('.to').value = x.to;
       var c = w.querySelector('.cls');
       if (x.cls && [].some.call(c.options, function (o) { return o.value === x.cls; })) { c.value = x.cls; c.classList.remove('empty'); }
+      else { c.value = ''; c.classList.add('empty'); }   // 写真にないクラスを、前の便から引き継がない
+      // 読み取れなかった項目は赤枠にして、入力してもらう（入れると赤枠は消える）
+      var day = w.querySelector('.day');
+      if (!day.getAttribute('data-iso')) day.classList.add('bad');
+      ['.flt', '.from', '.to'].forEach(function (q) { var el = w.querySelector(q); if (!val(el.value)) el.classList.add('bad'); });
+      if (!c.value) c.classList.add('bad');
     });
     if (!$('legs').children.length) addLeg();
     renumber();
@@ -416,7 +422,9 @@
         all.sort(function (a, b) { return String(a.date || '9999').localeCompare(String(b.date || '9999')); });
         fillLegs(all);
         note.className = 'readnote ok';
-        note.textContent = all.length + '便を読み取りました。内容を確かめて、違うところは直してください。' + (fail ? '（読み取れなかった画像が' + fail + '枚あります）' : '');
+        var holes = $('legs').querySelectorAll('.bad').length;
+        note.textContent = all.length + '便を読み取りました。内容を確かめて、違うところは直してください。' +
+          (holes ? '読み取れなかった項目は赤枠になっています。' : '') + (fail ? '（読み取れなかった画像が' + fail + '枚あります）' : '');
         $('legs').scrollIntoView({ block: 'start', behavior: 'smooth' });
       };
       next(0);
