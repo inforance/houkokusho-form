@@ -100,6 +100,8 @@
   /* 自動で入った欄（さわると元の色に戻る） */
   /* 自動で入った欄の印（.auto）は、見た目には出さない */
   .bad{outline:2px solid #B26B5E !important;outline-offset:-2px}
+  /* 画像をドラッグしている間、落とす先を光らせる */
+  .dropping{outline:2px dashed var(--brand) !important;outline-offset:4px;background:var(--brand-lt) !important;border-radius:12px}
   /* 往復ボタン */
   .rt{width:100%;border:1.5px solid var(--brand);background:var(--white);color:var(--brand);
       border-radius:10px;padding:10px;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer}
@@ -2013,7 +2015,59 @@ body { background: #fff; }
     phs.querySelector('.more').onclick = function () { inp.click(); };
     wrap.appendChild(phs);
     render(wrap);
+    PH_WRAPS.push(wrap);
   }
+
+  var PH_WRAPS = [];   // 写真の添付欄（旅費申請・出張報告・海外便の見積り）
+
+  /* ---------- PC：画像をドラッグして離す・Ctrl+V で貼り付ける ----------
+     pick(要素) は、落とした場所（貼り付けのときは null）から { el: 光らせる枠, fn: 受け取る処理 } を返す */
+  function dtFiles(e) { var t = e.dataTransfer && e.dataTransfer.types; return !!t && [].indexOf.call(t, 'Files') >= 0; }
+  function okFiles(list, re) { return [].filter.call(list || [], function (f) { return re.test(f.type || ''); }); }
+  function setupDrop(re, pick) {
+    var cur = null;
+    var mark = function (el) { if (cur && cur !== el) cur.classList.remove('dropping'); cur = el; if (el) el.classList.add('dropping'); };
+    document.addEventListener('dragover', function (e) {
+      if (!dtFiles(e)) return;
+      e.preventDefault();   // 画面の外に落としても、ブラウザがファイルを開いて入力が消えないように
+      var t = pick(e.target);
+      e.dataTransfer.dropEffect = t ? 'copy' : 'none';
+      mark(t ? t.el : null);
+    });
+    document.addEventListener('dragleave', function (e) { if (!e.relatedTarget) mark(null); });
+    document.addEventListener('drop', function (e) {
+      if (!dtFiles(e)) return;
+      e.preventDefault();
+      var t = pick(e.target);
+      mark(null);
+      var fs = okFiles(e.dataTransfer.files, re);
+      if (t && fs.length) t.fn(fs);
+    });
+    document.addEventListener('paste', function (e) {
+      var cd = e.clipboardData;
+      if (!cd) return;
+      var fs = okFiles(cd.files, re);
+      if (!fs.length) return;
+      var a = document.activeElement;
+      if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && String(cd.getData('text') || '').trim()) return;   // 文字の貼り付けは邪魔しない
+      var t = pick(null);
+      if (!t) return;
+      e.preventDefault();
+      t.fn(fs);
+    });
+  }
+  // 添付欄の上に落とせばその欄へ。ほかの場所に落としたとき・貼り付けたときは、いま見えている写真の欄へ
+  setupDrop(/^(image\/|application\/pdf)/, function (node) {
+    var w = node && node.closest ? node.closest('.phwrap') : null;
+    if (!w || !w.__done || w.offsetParent === null) {
+      w = PH_WRAPS.filter(function (x) { return (x.id === 'e_photo' || x.id === 'r_photo') && x.offsetParent !== null; })[0];
+    }
+    if (!w || document.body.classList.contains('sent')) return null;
+    return { el: w, fn: function (fs) {
+      fs.forEach(function (f) { addPhoto(w, f); });
+      try { w.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+    } };
+  });
 
   var TICKET = ['飛行機', '新幹線'];
 
