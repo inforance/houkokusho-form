@@ -118,6 +118,8 @@
   .hint{font-size:11.5px;color:var(--dim);margin-top:9px;text-align:center}
   .err{color:var(--warn);font-size:13px;margin-top:12px;text-align:center;min-height:1em}
   .bad{outline:2px solid var(--warn) !important;outline-offset:-2px}
+  /* 画像をドラッグしている間、落とす先を光らせる */
+  .dropping{outline:2px dashed var(--brand) !important;outline-offset:4px;background:var(--brand-lt) !important;border-radius:12px}
 
   .preview{background:var(--white);border:1px solid var(--line);border-radius:12px;padding:14px;
            white-space:pre-wrap;font-size:14px;line-height:1.8}
@@ -1050,6 +1052,61 @@
   }
 
   /* 1枚ぶん。選んだ時点で送ってしまう */
+
+  /* ---------- PC：画像をドラッグして離す・Ctrl+V で貼り付ける ----------
+     pick(要素) は、落とした場所（貼り付けのときは null）から { el: 光らせる枠, fn: 受け取る処理 } を返す */
+  function dtFiles(e) { var t = e.dataTransfer && e.dataTransfer.types; return !!t && [].indexOf.call(t, 'Files') >= 0; }
+  function okFiles(list, re) { return [].filter.call(list || [], function (f) { return re.test(f.type || ''); }); }
+  function setupDrop(re, pick) {
+    var cur = null;
+    var mark = function (el) { if (cur && cur !== el) cur.classList.remove('dropping'); cur = el; if (el) el.classList.add('dropping'); };
+    document.addEventListener('dragover', function (e) {
+      if (!dtFiles(e)) return;
+      e.preventDefault();   // 画面の外に落としても、ブラウザがファイルを開いて入力が消えないように
+      var t = pick(e.target);
+      e.dataTransfer.dropEffect = t ? 'copy' : 'none';
+      mark(t ? t.el : null);
+    });
+    document.addEventListener('dragleave', function (e) { if (!e.relatedTarget) mark(null); });
+    document.addEventListener('drop', function (e) {
+      if (!dtFiles(e)) return;
+      e.preventDefault();
+      var t = pick(e.target);
+      mark(null);
+      var fs = okFiles(e.dataTransfer.files, re);
+      if (t && fs.length) t.fn(fs);
+    });
+    document.addEventListener('paste', function (e) {
+      var cd = e.clipboardData;
+      if (!cd) return;
+      var fs = okFiles(cd.files, re);
+      if (!fs.length) return;
+      var a = document.activeElement;
+      if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && String(cd.getData('text') || '').trim()) return;   // 文字の貼り付けは邪魔しない
+      var t = pick(null);
+      if (!t) return;
+      e.preventDefault();
+      t.fn(fs);
+    });
+  }
+  // 出張の枠の上に落とせばその出張へ。ほかの場所に落としたとき・貼り付けたときは、開いている出張（なければ最後の出張）へ
+  function setupPhotoDrop() {
+    setupDrop(/^image\//, function (node) {
+      if ($('form').classList.contains('hide') || document.body.classList.contains('sent')) return null;
+      var row = node && node.closest ? node.closest('#rows .row') : null;
+      if (!row) {
+        var rows = [].slice.call($('rows').children);
+        row = rows.filter(function (r) { return !r.classList.contains('closed'); })[0] || rows[rows.length - 1];
+      }
+      if (!row) return null;
+      return { el: row, fn: function (fs) {
+        if (row.classList.contains('closed')) openRow(row);
+        fs.forEach(function (f) { addPhoto(row, f); });
+        try { row.querySelector('.r-phlist').scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+      } };
+    });
+  }
+
   function addPhoto(row, file) {
     var chip = document.createElement('div');
     chip.className = 'ph-chip';
@@ -1224,6 +1281,7 @@
   /* ---------- 起動 ---------- */
   function start() {
     setupCal();
+    setupPhotoDrop();
     var pp = people();   // 前回入れた会社名・出張者（出張報告のフォームで入れたものも含む）
     // 1社目だけ欄に入れる。前回いっしょに報告したほかの会社は、下に候補として出す
     addLine($('people'), 'co', (pp.lastCo && pp.lastCo[0]) || pp.co[0] || '');
