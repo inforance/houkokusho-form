@@ -2835,22 +2835,23 @@ body { background: #fff; }
       var img = new Image();
       img.onerror = function () { cb(null); };
       img.onload = function () {
-        var k = Math.min(1, 1800 / Math.max(img.width, img.height));
+        var k = Math.min(1, 1568 / Math.max(img.width, img.height));   // AIが読む上限の大きさ。これより大きくしても読み取りは良くならず、遅くなるだけ
         var cv = document.createElement('canvas');
         cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
         var g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
         g.drawImage(img, 0, 0, cv.width, cv.height);
-        try { cb(cv.toDataURL('image/jpeg', 0.85).split(',')[1]); } catch (e) { cb(null); }
+        try { cb(cv.toDataURL('image/jpeg', 0.8).split(',')[1]); } catch (e) { cb(null); }
       };
       img.src = String(fr.result);
     };
     fr.readAsDataURL(file);
   }
-  function ask(kind, b64) {
-    if (window.__ticketReadStub) return window.__ticketReadStub(kind, b64);   // デモ画面用
+  /* 画像は何枚でもまとめて1回で送る（1枚ずつ順に読むより、待ち時間がずっと短い） */
+  function ask(kind, imgs) {
+    if (window.__ticketReadStub) return window.__ticketReadStub(kind, imgs);   // デモ画面用
     return fetch(EXEC_URL, {
       method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ type: 'ticket_read', kind: kind, accessToken: token(), mime: 'image/jpeg', data: b64 })
+      body: JSON.stringify({ type: 'ticket_read', kind: kind, accessToken: token(), images: imgs })
     }).then(function (r) { return r.json(); });
   }
 
@@ -2890,21 +2891,21 @@ body { background: #fff; }
 
   function read(card, files, btn, note) {
     var mean = on(card, '.s-mean'), kind = KIND[mean];
-    files = [].filter.call(files || [], function (f) { return /^image\//.test(f.type || ''); }).slice(0, 3);
+    files = [].filter.call(files || [], function (f) { return /^image\//.test(f.type || ''); }).slice(0, 6);
     if (!kind || !files.length) return;
     btn.disabled = true; var label = btn.textContent; btn.textContent = '読み取り中…（数秒かかります）';
     note.className = 'tk-note'; note.textContent = '';
-    var legs = [], fail = 0, i = 0, used = [], last = card;
+    var legs = [], fail = 0, i = 0, used = [], last = card, imgs = [];
+    // 全部の画像を小さくしてから、まとめて1回で読ませる
     var step = function () {
-      if (i >= files.length) return done();
+      if (i >= files.length) return send();
       var f = files[i++];
       if (window.__phAdd) window.__phAdd(f);   // 証憑として写真添付にも入れる
-      shrink(f, function (b64) {
-        if (!b64) { fail++; step(); return; }
-        ask(kind, b64).then(function (j) {
-          if (j && j.ok && j.legs && j.legs.length) legs = legs.concat(j.legs); else fail++;
-        }).catch(function () { fail++; }).then(step);
-      });
+      shrink(f, function (b64) { if (b64) imgs.push({ mime: 'image/jpeg', data: b64 }); else fail++; step(); });
+    };
+    var send = function () {
+      if (!imgs.length) return done();
+      ask(kind, imgs).then(function (j) { if (j && j.ok && j.legs) legs = j.legs; }).catch(function () {}).then(done);
     };
     var done = function () {
       btn.disabled = false; btn.textContent = label;
