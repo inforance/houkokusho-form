@@ -105,10 +105,12 @@
   #cal_ok:disabled{background:#A9BFB4}
   .hint{font-size:11.5px;color:var(--dim);margin-top:9px;text-align:center;line-height:1.6}
   /* 予約画面の写真・スクリーンショットから読み取る */
-  .readbtn{width:100%;border:1.5px solid var(--brand);background:var(--brand-lt);color:var(--brand);border-radius:11px;
-           padding:12px;font-size:14.5px;font-weight:700;font-family:inherit;cursor:pointer;line-height:1.5}
+  .readwrap{text-align:right;margin:-27px 0 6px}
+  .readbtn{width:auto;border:none;background:none;color:var(--brand);padding:3px 2px;
+           font-size:12px;font-weight:700;font-family:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
   .readbtn:disabled{opacity:.6}
-  .readnote{font-size:12px;color:var(--dim);margin:7px 2px 12px;line-height:1.6}
+  .readnote{font-size:11.5px;color:var(--dim);margin:2px 2px 10px;line-height:1.5}
+  .readnote:empty{display:none}
   .readnote.ok{color:var(--brand);font-weight:700}
   .readnote.ng{color:#B26B5E;font-weight:700}
 </style>
@@ -134,8 +136,8 @@
     </div>
 
     <span class="sec">便</span>
-    <button type="button" class="readbtn" id="readimg">📷 予約画面の写真から自動入力</button>
-    <div class="readnote" id="readnote">予約画面のスクリーンショットや写真を選ぶと、便の情報を読み取って下の欄に入れます。行きと帰りで画面が分かれていれば、まとめて選べます。</div>
+    <div class="readwrap"><button type="button" class="readbtn" id="readimg">画像から自動入力</button></div>
+    <div class="readnote" id="readnote"></div>
     <input type="file" id="readfile" accept="image/*" multiple hidden>
     <div id="legs"></div>
     <button type="button" class="addleg" id="addleg">＋ 便を追加</button>
@@ -348,23 +350,24 @@
       var img = new Image();
       img.onerror = function () { cb(null); };
       img.onload = function () {
-        var max = 1800, k = Math.min(1, max / Math.max(img.width, img.height));
+        var max = 1568, k = Math.min(1, max / Math.max(img.width, img.height));   // AIが読む上限の大きさ
         var cv = document.createElement('canvas');
         cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
         var g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
         g.drawImage(img, 0, 0, cv.width, cv.height);
-        try { cb(cv.toDataURL('image/jpeg', 0.85).split(',')[1]); } catch (e) { cb(null); }
+        try { cb(cv.toDataURL('image/jpeg', 0.8).split(',')[1]); } catch (e) { cb(null); }
       };
       img.src = String(fr.result);
     };
     fr.readAsDataURL(file);
   }
-  function readOne(b64) {
-    if (window.__mitsuReadStub) return window.__mitsuReadStub(b64);   // デモ画面用
+  /* 画像は何枚でもまとめて1回で送る（1枚ずつ順に読むより、待ち時間がずっと短い） */
+  function readAll(imgs) {
+    if (window.__mitsuReadStub) return window.__mitsuReadStub(imgs);   // デモ画面用
     return fetch(EXEC_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ type: 'mitsu_read', accessToken: liff.getAccessToken(), mime: 'image/jpeg', data: b64 })
+      body: JSON.stringify({ type: 'mitsu_read', accessToken: liff.getAccessToken(), images: imgs })
     }).then(function (r) { return r.json(); });
   }
   function legEmpty(w) {
@@ -409,19 +412,19 @@
       return { el: btn, fn: readFiles };
     });
     function readFiles(picked) {
-      var files = picked.slice(0, 4);
+      var files = picked.slice(0, 6);
       if (!files.length) return;
       btn.disabled = true; btn.textContent = '読み取り中…（数秒かかります）';
       note.className = 'readnote'; note.textContent = base;
-      var all = [], fail = 0;
+      var all = [], fail = 0, imgs = [];
+      // 全部の画像を小さくしてから、まとめて1回で読ませる
       var next = function (i) {
-        if (i >= files.length) return done();
-        shrinkImg(files[i], function (b64) {
-          if (!b64) { fail++; next(i + 1); return; }
-          readOne(b64).then(function (j) {
-            if (j && j.ok && j.legs && j.legs.length) all = all.concat(j.legs); else fail++;
-          }).catch(function () { fail++; }).then(function () { next(i + 1); });
-        });
+        if (i >= files.length) {
+          if (!imgs.length) return done();
+          readAll(imgs).then(function (j) { if (j && j.ok && j.legs) all = j.legs; }).catch(function () {}).then(done);
+          return;
+        }
+        shrinkImg(files[i], function (b64) { if (b64) imgs.push({ mime: 'image/jpeg', data: b64 }); else fail++; next(i + 1); });
       };
       var done = function () {
         btn.disabled = false; btn.textContent = label;
