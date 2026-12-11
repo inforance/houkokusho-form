@@ -2056,6 +2056,8 @@ body { background: #fff; }
       t.fn(fs);
     });
   }
+  // 搭乗券の読み取りで使った画像を、旅費申請の写真添付にも入れる
+  window.__phAdd = function (file) { var w = $('e_photo'); if (w && w.__done) addPhoto(w, file); };
   // 添付欄の上に落とせばその欄へ。ほかの場所に落としたとき・貼り付けたときは、いま見えている写真の欄へ
   setupDrop(/^(image\/|application\/pdf)/, function (node) {
     var w = node && node.closest ? node.closest('.phwrap') : null;
@@ -2797,6 +2799,176 @@ body { background: #fff; }
     }, true);
   }
   KINDS.forEach(setup);
+})();
+</script>
+
+<script>
+/* 飛行機・新幹線の移動に「搭乗券・予約画面から自動入力」を付ける。
+   画像を報告書作成くんへ送り、AI（Claude）が利用日・便名（列車名）・発着・座席クラスを読んで返す。
+   往復が1枚に写っていれば、次の移動にも入れる。読んだ画像は写真添付にも入れる。読めなかった欄は赤枠 */
+(function () {
+  var box = document.getElementById('e_segs');
+  if (!box) return;
+  var EXEC_URL = 'https://script.google.com/macros/s/AKfycbxs0WXzhbnHdfmlzjYGmGBqtN4SPxKATK18uD8O4lhX9lL9FuJ3paP775mjoQwfwDJO/exec';
+  var KIND = { '飛行機': 'air', '新幹線': 'rail' };
+  var LABEL = { '飛行機': '画像から自動入力', '新幹線': '画像から自動入力' };
+  var st = document.createElement('style');
+  st.textContent =
+    '.tk-wrap{margin-top:4px;text-align:right}' +
+    '.tk-btn{width:auto;border:none;background:none;color:#0E6B4C;padding:3px 2px;' +
+    'font-size:12px;font-weight:700;font-family:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:2px}' +
+    '.tk-note{text-align:left}' +
+    '.tk-btn:disabled{opacity:.6}' +
+    '.tk-note{font-size:11.5px;color:#6E7B74;margin:5px 2px 0;line-height:1.5}' +
+    '.tk-note.ok{color:#0E6B4C;font-weight:700}.tk-note.ng{color:#B26B5E;font-weight:700}';
+  document.head.appendChild(st);
+
+  var on = function (c, q) { var b = c.querySelector(q + ' .on'); return b ? b.getAttribute('data-v') : ''; };
+  var fire = function (el, type) { try { el.dispatchEvent(new Event(type, { bubbles: true })); } catch (e) {} };
+  var md = function (iso) { var m = String(iso).match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? Number(m[1]) + '月' + Number(m[2]) + '日' : ''; };
+  function token() { try { return (window.liff && liff.getAccessToken) ? (liff.getAccessToken() || '') : ''; } catch (e) { return ''; } }
+
+  function shrink(file, cb) {
+    var fr = new FileReader();
+    fr.onerror = function () { cb(null); };
+    fr.onload = function () {
+      var img = new Image();
+      img.onerror = function () { cb(null); };
+      img.onload = function () {
+        var k = Math.min(1, 1800 / Math.max(img.width, img.height));
+        var cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        var g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+        g.drawImage(img, 0, 0, cv.width, cv.height);
+        try { cb(cv.toDataURL('image/jpeg', 0.85).split(',')[1]); } catch (e) { cb(null); }
+      };
+      img.src = String(fr.result);
+    };
+    fr.readAsDataURL(file);
+  }
+  function ask(kind, b64) {
+    if (window.__ticketReadStub) return window.__ticketReadStub(kind, b64);   // デモ画面用
+    return fetch(EXEC_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ type: 'ticket_read', kind: kind, accessToken: token(), mime: 'image/jpeg', data: b64 })
+    }).then(function (r) { return r.json(); });
+  }
+
+  /* 1区間ぶんを、その移動カードに入れる */
+  function fill(card, mean, x) {
+    var sel = card.querySelector('.s-meansel');
+    if (sel && on(card, '.s-mean') !== mean) { sel.value = mean; fire(sel, 'change'); }
+    var d = card.querySelector('.s-date');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(x.date || '')) {
+      d.setAttribute('data-from', x.date); d.setAttribute('data-to', x.date); d.setAttribute('data-touched', '1');
+      d.textContent = md(x.date); d.classList.remove('empty', 'bad');
+    } else d.classList.add('bad');
+    var set = function (q, v) {
+      var el = card.querySelector(q); if (!el) return;
+      el.classList.remove('need', 'auto');
+      if (v) { el.value = v; fire(el, 'input'); el.classList.remove('bad'); } else if (!String(el.value || '').trim()) el.classList.add('bad');
+    };
+    set('.s-name', x.flight); set('.s-from', x.from); set('.s-to', x.to);
+    var cs = card.querySelector('.s-clssel');
+    if (cs) {
+      if (x.cls && [].some.call(cs.options, function (o) { return o.value === x.cls; })) { cs.value = x.cls; fire(cs, 'change'); cs.classList.remove('bad'); }
+      else if (!cs.value) cs.classList.add('bad');
+    }
+  }
+  /* 次の区間を入れるカード：すぐ後ろの、まだ何も入っていないカード。なければ足す */
+  function nextCard(card) {
+    var n = card.nextElementSibling;
+    while (n) {
+      var empty = !on(n, '.s-mean') || (!String((n.querySelector('.s-name') || {}).value || '').trim() && !String((n.querySelector('.s-from') || {}).value || '').trim());
+      if (empty) return n;
+      n = n.nextElementSibling;
+    }
+    var add = document.getElementById('e_addseg');
+    if (add) add.click();
+    return box.lastElementChild;
+  }
+
+  function read(card, files, btn, note) {
+    var mean = on(card, '.s-mean'), kind = KIND[mean];
+    files = [].filter.call(files || [], function (f) { return /^image\//.test(f.type || ''); }).slice(0, 3);
+    if (!kind || !files.length) return;
+    btn.disabled = true; var label = btn.textContent; btn.textContent = '読み取り中…（数秒かかります）';
+    note.className = 'tk-note'; note.textContent = '';
+    var legs = [], fail = 0, i = 0, used = [], last = card;
+    var step = function () {
+      if (i >= files.length) return done();
+      var f = files[i++];
+      if (window.__phAdd) window.__phAdd(f);   // 証憑として写真添付にも入れる
+      shrink(f, function (b64) {
+        if (!b64) { fail++; step(); return; }
+        ask(kind, b64).then(function (j) {
+          if (j && j.ok && j.legs && j.legs.length) legs = legs.concat(j.legs); else fail++;
+        }).catch(function () { fail++; }).then(step);
+      });
+    };
+    var done = function () {
+      btn.disabled = false; btn.textContent = label;
+      if (!legs.length) {
+        note.className = 'tk-note ng';
+        note.textContent = '読み取れませんでした。日付や便名が写っている画像か確かめるか、手で入力してください。';
+        return;
+      }
+      legs.sort(function (a, b) { return String(a.date || '9999').localeCompare(String(b.date || '9999')); });
+      var c = card, k = 0;
+      // 足したばかりのカードは、手段のプルダウンができるまで少し待ってから入れる
+      var one = function () {
+        if (k >= legs.length) return finish();
+        if (k > 0) c = nextCard(c);
+        if (!c) return finish();
+        var x = legs[k++], cc = c;
+        setTimeout(function () {
+          var sel = cc.querySelector('.s-meansel');
+          if (sel && on(cc, '.s-mean') !== mean) { sel.value = mean; fire(sel, 'change'); }
+          setTimeout(function () { fill(cc, mean, x); last = cc; used.push((cc.querySelector('.card-h b') || {}).textContent || ''); one(); }, 150);
+        }, 150);
+      };
+      one();
+    };
+    var finish = function () {
+      var holes = 0;
+      [].forEach.call(box.children, function (cc) { holes += cc.querySelectorAll('.bad').length; });
+      note.className = 'tk-note ok';
+      note.textContent = legs.length + '件読み取りました（' + used.join('・') + '）。内容を確かめてください。' +
+        (holes ? '読み取れなかった欄は赤枠です。' : '') + '画像は写真添付にも入れました。' + (fail ? '（読み取れなかった画像が' + fail + '枚あります）' : '');
+      // 最初の移動は畳まれることがあるので、最後に入れた移動にも同じお知らせを出す
+      if (last !== card) { prep(last); var n2 = last.querySelector('.tk-note'); if (n2) { n2.className = note.className; n2.textContent = note.textContent; } }
+      try { last.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+    };
+    step();
+  }
+
+  function prep(card) {
+    var top = card.querySelector('.s-top');
+    if (!top) return;
+    var w = card.querySelector('.tk-wrap');
+    if (!w) {
+      w = document.createElement('div');
+      w.className = 'tk-wrap hide';
+      w.innerHTML = '<button type="button" class="tk-btn"></button><div class="tk-note"></div><input type="file" accept="image/*" multiple hidden>';
+      top.parentNode.insertBefore(w, top.nextSibling);
+      var btn = w.querySelector('.tk-btn'), note = w.querySelector('.tk-note'), inp = w.querySelector('input');
+      btn.onclick = function () { inp.click(); };
+      inp.onchange = function () { var fs = [].slice.call(inp.files || []); inp.value = ''; read(card, fs, btn, note); };
+      // PCでは、このボタンの上に画像を落としても読み取る
+      btn.addEventListener('dragover', function (e) { e.preventDefault(); e.stopPropagation(); btn.classList.add('dropping'); });
+      btn.addEventListener('dragleave', function () { btn.classList.remove('dropping'); });
+      btn.addEventListener('drop', function (e) {
+        e.preventDefault(); e.stopPropagation(); btn.classList.remove('dropping');
+        read(card, e.dataTransfer && e.dataTransfer.files, btn, note);
+      });
+    }
+    var m = on(card, '.s-mean'), b = w.querySelector('.tk-btn');
+    if (w.classList.contains('hide') !== !KIND[m]) w.classList.toggle('hide', !KIND[m]);
+    if (KIND[m] && !b.disabled && b.textContent !== LABEL[m]) b.textContent = LABEL[m];   // 変わるときだけ書く（見張りが止まらなくなるのを防ぐ）
+  }
+  var all = function () { [].forEach.call(box.children, prep); };
+  all();
+  new MutationObserver(function () { setTimeout(all, 0); }).observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
 })();
 </script>
 
