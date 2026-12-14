@@ -560,7 +560,6 @@ body { background: #fff; }
     q[decodeURIComponent(p.slice(0, i))] = decodeURIComponent(p.slice(i + 1).replace(/\+/g, ' '));
   });
   var mode = (q.t === 'report') ? 'report' : 'expense';
-  var VOICE = (q.t === 'voice');   // 音声で報告：旅費申請と出張報告を1ページで出す
 
   var MEANS = ['飛行機', '新幹線', '在来線', 'タクシー', 'バス', '船舶', '車'];
   var PAY    = ['個人', '法人', '支払なし'];   // 既定は個人（日帰り出張くんと同じ呼び方）
@@ -1299,10 +1298,9 @@ body { background: #fff; }
     }
     setupCal();
     if (mode === 'report') buildReport(); else buildExpense();
-    if (VOICE) { buildReport(); $('title').textContent = '音声で出張の報告'; }
     // 旅費申請の画面では、押すと出張報告へ進む（まだ送らない）。報告だけ開いたときは送るボタン
-    $('send').textContent = (mode === 'report' || VOICE) ? 'この内容で送る' : '次へ（出張報告を書く）';
-    if ($('r_note')) $('r_note').classList.toggle('hide', mode !== 'report' || VOICE);
+    $('send').textContent = (mode === 'report') ? 'この内容で送る' : '次へ（出張報告を書く）';
+    if ($('r_note')) $('r_note').classList.toggle('hide', mode !== 'report');
     $('form').classList.remove('hide');
 
     function failed(e) {
@@ -1437,16 +1435,6 @@ body { background: #fff; }
     };
 
     function doSend() {
-      if (VOICE) {   // 1ページなので、旅費申請と出張報告を1回で送る
-        var vr = expenseText();
-        if (vr.err) { alert(vr.err); return; }
-        var vrr = reportText();
-        if (vrr.err) { alert(vrr.err); return; }
-        remember();
-        if (PREVIEW) { console.log(vr.text + '\n\n' + vrr.text); show('プレビューのため送信していません。'); return; }
-        sendText(vr.text, vrr.text);
-        return;
-      }
       if (mode !== 'report') {
         var r = expenseText();
         if (r.err) { alert(r.err); return; }
@@ -2415,7 +2403,7 @@ body { background: #fff; }
     wb.textContent = key + 'が未入力です。このまま進めますか？';
     wb.classList.remove('hide');
     if (!sb.getAttribute('data-label')) sb.setAttribute('data-label', sb.textContent);
-    sb.textContent = /[?&]t=voice/.test(location.search) ? 'このまま送る' : 'このまま次へ進む';
+    sb.textContent = 'このまま次へ進む';
     e.stopPropagation(); e.preventDefault();
   }, true);
 
@@ -2986,12 +2974,13 @@ body { background: #fff; }
 </script>
 
 <script>
-/* ===== 音声で報告（?t=voice のときだけ。2026-12 追加） =====
+/* ===== 音声で入力（旅費申請の画面のオプション。2026-12 追加） =====
    ボタンを押している間だけ録音し、離したら文字にして（Gemini）、その文からAIが欄を埋める（Claude）。
+   話した出張内容は、次の出張報告の欄に入れておく。
    録音できない機種では、キーボードの音声入力で話してもらう。
    埋まらなかった欄は赤枠・黄色にして、そのまま書いてもらう */
 (function () {
-  if (!/[?&]t=voice(&|$)/.test(location.search)) return;
+  if (/[?&]t=report(&|$)/.test(location.search)) return;   // 出張報告だけ開いたときは出さない
   var EXEC_URL = 'https://script.google.com/macros/s/AKfycbxs0WXzhbnHdfmlzjYGmGBqtN4SPxKATK18uD8O4lhX9lL9FuJ3paP775mjoQwfwDJO/exec';
   var MEANS = ['飛行機', '新幹線', '在来線', 'タクシー', 'バス', '船舶', '車'];
   var MARU = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
@@ -3009,48 +2998,40 @@ body { background: #fff; }
 
   var st = document.createElement('style');
   st.textContent =
-    '#bprog{display:none !important}' +   // 1ページなので、進み具合の帯は出さない
-    '#v_box{margin-bottom:12px}' +
-    '#form.v-wait #expense,#form.v-wait #report,#form.v-wait #send{display:none !important}' +   // 読み取るまでは下の欄を出さない
-    '#report textarea#r_all{min-height:150px}' +
-    '#form .bad,#form .need{background-color:#FFF4C2 !important}' +   // 足りない欄は赤枠＋黄色
-    '.v-hold{display:flex;flex-direction:column;align-items:center;gap:10px;padding:22px 12px 18px;border-radius:14px;' +
-    'background:#F4FAF7;border:1.5px solid #CFE5DA;cursor:pointer;user-select:none;-webkit-user-select:none;' +
-    '-webkit-touch-callout:none;touch-action:none;-webkit-tap-highlight-color:transparent}' +
-    '.v-hold .v-mic{width:84px;height:84px;border-radius:50%;background:var(--brand);color:#fff;display:flex;' +
-    'align-items:center;justify-content:center;box-shadow:0 0 0 12px rgba(14,107,76,.12);transition:transform .15s}' +
-    '.v-hold .v-mic svg{width:40px;height:40px}' +
-    '.v-hold b{font-size:17px;color:var(--brand)}' +
-    '.v-hold span{display:block;font-size:12.5px;color:var(--dim);min-height:18px;line-height:18px}' +
-    '.v-hold.rec{background:#FBEDE9;border-color:#E9C2B9}' +
-    '.v-hold.rec .v-mic{background:#C0392B;transform:scale(1.08);animation:vring 1.2s ease-out infinite}' +
-    '.v-hold.rec b{color:#C0392B}' +
+    '#form .vmiss{background-color:#FFF4C2 !important}' +   // 足りない欄は赤枠＋黄色
+    '#v_box{margin:4px 0 2px}' +
+    '#v_box{text-align:right}' +
+    '.v-hold{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:99px;' +
+    'background:var(--brand-lt);border:1px solid #BFD9CB;color:var(--brand);cursor:pointer;user-select:none;-webkit-user-select:none;' +
+    '-webkit-touch-callout:none;touch-action:none;-webkit-tap-highlight-color:transparent;font-size:12.5px;font-weight:700;line-height:1.4}' +
+    '.v-hold svg{width:15px;height:15px;flex:none}' +
+    '.v-hold span{font-weight:400;font-size:11.5px}' +
+    '.v-hold.rec{background:#C0392B;border-color:#C0392B;color:#fff;animation:vring 1.2s ease-out infinite}' +
     '.v-hold.busy{opacity:.7;pointer-events:none}' +
-    '@keyframes vring{0%{box-shadow:0 0 0 0 rgba(192,57,43,.35)}100%{box-shadow:0 0 0 22px rgba(192,57,43,0)}}' +
-    '#v_text{min-height:110px;margin-top:12px;font-size:16px}' +
-    '#v_read{margin-top:10px}' +
-    '.v-note{font-size:12px;margin:8px 2px 0;line-height:1.5;font-weight:700}' +
+    '@keyframes vring{0%{box-shadow:0 0 0 0 rgba(192,57,43,.35)}100%{box-shadow:0 0 0 8px rgba(192,57,43,0)}}' +
+    '#v_alt,.v-note{text-align:left}' +
+    '.v-note:empty{display:none}' +
+    '#v_text{min-height:100px;margin-top:10px;font-size:16px}' +
+    '#v_read{margin-top:8px}' +
+    '.v-note{font-size:12px;margin:6px 2px 0;line-height:1.5;font-weight:700}' +
     '.v-note.ok{color:#0E6B4C}.v-note.ng{color:#B26B5E}' +
     '';
   document.head.appendChild(st);
 
 
   function setup() {
-    var form = $('form');
-    if (!form || $('v_box')) return;
+    var ex = $('expense');
+    if (!ex || $('v_box')) return;
     var box = document.createElement('div');
     box.id = 'v_box';
-    box.innerHTML = '<div class="v-hold" id="v_hold"><div class="v-mic">' + MIC + '</div>' +
-      '<b id="v_holdb">押しながら話す</b><span id="v_holds"></span></div>' +
-      '<textarea id="v_text" placeholder="話した内容がここに入ります"></textarea>' +
-      '<button type="button" class="submit" id="v_read">読み取る</button><div class="v-note" id="v_note"></div>';
-    form.insertBefore(box, form.firstChild);
-    form.classList.add('v-wait');
-    // AI申請サポートは使わない（足りないところは赤枠の欄に書いてもらう）
-    var ai = $('r_ai');
-    if (ai && ai.parentNode) ai.parentNode.classList.add('hide');
-    if ($('r_aihint')) $('r_aihint').classList.add('hide');
+    box.innerHTML = '<div class="v-hold" id="v_hold">' + MIC + '<b id="v_holdb">音声で報告（押しながら話して入力）</b><span id="v_holds"></span></div>' +
+      '<div id="v_alt" class="hide"><textarea id="v_text" placeholder="キーボードのマイクで話してください"></textarea>' +
+      '<button type="button" class="submit" id="v_read">読み取る</button></div><div class="v-note" id="v_note"></div>';
+    ex.insertBefore(box, ex.firstChild);
     $('v_read').onclick = read;
+    // 直したら黄色も消す
+    ['input', 'change'].forEach(function (t) { document.addEventListener(t, function (e) { if (e.target && e.target.classList) e.target.classList.remove('vmiss'); }, true); });
+    document.addEventListener('click', function (e) { var d = e.target && e.target.closest && e.target.closest('.dfield'); if (d) d.classList.remove('vmiss'); }, true);
     $('v_text').addEventListener('input', function () { this.classList.remove('bad'); });
     var h = $('v_hold');
     h.addEventListener('pointerdown', holdStart);
@@ -3065,13 +3046,14 @@ body { background: #fff; }
     var h = $('v_hold');
     h.classList.toggle('rec', state === 'rec');
     h.classList.toggle('busy', state === 'busy');
-    $('v_holdb').textContent = state === 'rec' ? '話しています' : state === 'busy' ? '文字にしています…' : '押しながら話す';
+    $('v_holdb').textContent = state === 'rec' ? '話しています' : state === 'busy' ? '読み取っています…' : '音声で報告（押しながら話して入力）';
     $('v_holds').textContent = sub || '';
   }
   function stopTracks() { try { REC.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} REC.stream = null; }
   /* 録音できない機種：キーボードのマイクで話してもらう */
   function noRec() {
-    holdUI('', 'キーボードのマイクで話してください');
+    holdUI('');
+    $('v_alt').classList.remove('hide');
     try { $('v_text').focus(); } catch (e) {}
   }
   function holdStart(e) {
@@ -3086,7 +3068,7 @@ body { background: #fff; }
       if (!REC.want || Date.now() - asked > 1200) {
         REC.want = false;
         try { s.getTracks().forEach(function (t) { t.stop(); }); } catch (x) {}
-        holdUI('', 'もう一度、押しながら話してください');
+        holdUI(''); note('もう一度、押しながら話してください');
         return;
       }
       var mr;
@@ -3099,6 +3081,7 @@ body { background: #fff; }
       var show = function () {
         var sec = Math.floor((Date.now() - REC.t0) / 1000);
         holdUI('rec', Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60) + '　離すと終了');
+        note('');
       };
       show();
       REC.tick = setInterval(show, 500);
@@ -3116,9 +3099,9 @@ body { background: #fff; }
     stopTracks();
     var ms = Date.now() - REC.t0;
     var blob = new Blob(REC.chunks, { type: (REC.mr && REC.mr.mimeType) || 'audio/webm' });
-    if (ms < 800 || !blob.size) { holdUI('', '押したまま話してください'); return; }
+    if (ms < 800 || !blob.size) { holdUI(''); note('押したまま話してください'); return; }
     holdUI('busy');
-    toWav(blob).then(function (a) { read(a); }, function () { holdUI('', '録音を読み込めませんでした。もう一度お試しください。'); });
+    toWav(blob).then(function (a) { read(a); }, function () { holdUI(''); note('録音を読み込めませんでした。もう一度お試しください。', 'ng'); });
   }
 
   /* 録音を、16kHz・モノラルのWAVにして送る（機種ごとの録音形式の違いをなくし、軽くする） */
@@ -3165,7 +3148,8 @@ body { background: #fff; }
       .then(function (r) { return r.json(); });
   }
 
-  var busy = false;
+  var busy = false, done1 = false;
+  function note(t, cls) { var n = $('v_note'); n.className = 'v-note' + (cls ? ' ' + cls : ''); n.textContent = t || ''; }
   /* audio があれば録音を文字にしてから、なければ欄の文から読み取る。
      2回目からは、手で直した欄を消さないように、空いている欄・赤枠の欄だけ埋める */
   function read(audio) {
@@ -3173,27 +3157,24 @@ body { background: #fff; }
     if (audio && audio.type) audio = null;   // ボタンから呼ばれたとき
     var text = val($('v_text'));
     if (!text && !audio) { $('v_text').classList.add('bad'); try { $('v_text').focus(); } catch (e) {} return; }
-    var btn = $('v_read'), label = btn.textContent, note = $('v_note');
-    var more = !$('form').classList.contains('v-wait');
+    var btn = $('v_read'), label = btn.textContent;
+    var more = done1;   // 2回目からは、手で直した欄を消さない
     busy = true; btn.disabled = true; btn.textContent = '読み取り中…（数秒かかります）';
-    if (audio) holdUI('busy');
-    note.className = 'v-note'; note.textContent = '';
+    holdUI('busy');
+    note('');
     ask({ text: text, audio: audio || null, today: today() })
       .then(function (j) {
         if (j && j.text != null) { $('v_text').value = String(j.text); $('v_text').classList.remove('bad'); }
         if (!j || !j.ok || !j.data) throw new Error('ng');
-        $('form').classList.remove('v-wait');
+        done1 = true;
         return apply(j.data, more);
       })
       .then(function () {
         var n = check();
-        note.className = 'v-note ok';
-        note.textContent = n ? '読み取りました。足りないところは赤枠です。' : '読み取りました。';
+        note(n ? '読み取りました。足りないところは赤枠です。' : '読み取りました。', 'ok');
       })
       .catch(function () {
-        $('form').classList.remove('v-wait');   // 読み取れなくても、手で入力できるように欄は出す
-        note.className = 'v-note ng';
-        note.textContent = '読み取れませんでした。もう一度お試しいただくか、下の欄に入力してください。';
+        note('読み取れませんでした。もう一度お試しいただくか、欄に入力してください。', 'ng');
       })
       .then(function () { busy = false; btn.disabled = false; btn.textContent = label; holdUI(''); });
   }
@@ -3321,22 +3302,30 @@ body { background: #fff; }
       };
       return nextStay();
     }).then(function () {
-      // 出張内容：まとめて1つの欄に入れる。AIが入れたままなら、読み直しで入れ替える
+      // 出張内容：次の出張報告の「まとめて報告」の欄に入れておく
       var body = String(d.body || '').trim();
-      var all = document.querySelector('#r_mode [data-v="all"]');
-      if (body && all && shown($('r_modebox')) && !more) all.click();
       var r = $('r_all');
-      if (body && r && (!val(r) || !more)) {
-        r.value = body; fire(r, 'input'); r.classList.remove('bad');
-        r.style.height = 'auto'; r.style.height = Math.max(150, r.scrollHeight + 4) + 'px';
-      }
+      if (body && r && (!val(r) || !more)) { r.value = body; fire(r, 'input'); r.classList.remove('bad'); vBody = true; }
     });
   }
+
+  /* 出張報告に進んだとき、会社ごとの欄が空なら「まとめて報告」にして、話した内容を見せる */
+  var vBody = false;
+  function toAll() {
+    var rep = $('report');
+    if (!vBody || !rep || rep.classList.contains('hide')) return;
+    vBody = false;
+    var empty = true;
+    each($('r_cos').querySelectorAll('textarea'), function (t) { if (val(t)) empty = false; });
+    var all = document.querySelector('#r_mode [data-v="all"]');
+    if (empty && all && shown($('r_modebox')) && !all.classList.contains('on')) all.click();
+  }
+  function watchReport() { var rep = $('report'); if (rep) new MutationObserver(toAll).observe(rep, { attributes: true, attributeFilter: ['class'] }); }
 
   /* 埋まっていない欄を赤枠・黄色にする。いくつあったかを返す */
   function check() {
     var qs = [];
-    var mark = function (el) { if (el) el.classList.add('bad'); };
+    var mark = function (el) { if (el) el.classList.add('bad', 'vmiss'); };
     var need = function (label, els) { qs.push(label); (els || []).forEach(mark); };
     var names = function (id) { var n = 0; each($(id).querySelectorAll('input'), function (el) { if (val(el)) n++; }); return n; };
     if (!names('x_cos')) need('会社名', [$('x_cos').querySelector('input')]);
@@ -3366,12 +3355,12 @@ body { background: #fff; }
       var hn = c.querySelector('.h-name');
       if (shown(hn) && !val(hn)) need('宿泊' + MARU.charAt(i) + 'のホテル名', [hn]);
     });
-    if (!val($('r_all')) && shown($('r_all'))) need('出張内容（どこを訪問して、何をしたか）', [$('r_all')]);
     return qs.length;
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);
-  else setup();
+  var go = function () { setup(); watchReport(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go);
+  else go();
 })();
 </script>
 
