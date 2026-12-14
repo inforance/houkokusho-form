@@ -560,6 +560,7 @@ body { background: #fff; }
     q[decodeURIComponent(p.slice(0, i))] = decodeURIComponent(p.slice(i + 1).replace(/\+/g, ' '));
   });
   var mode = (q.t === 'report') ? 'report' : 'expense';
+  var VOICE = (q.t === 'voice');   // 音声で報告：旅費申請と出張報告を1ページで出す
 
   var MEANS = ['飛行機', '新幹線', '在来線', 'タクシー', 'バス', '船舶', '車'];
   var PAY    = ['個人', '法人', '支払なし'];   // 既定は個人（日帰り出張くんと同じ呼び方）
@@ -1298,9 +1299,10 @@ body { background: #fff; }
     }
     setupCal();
     if (mode === 'report') buildReport(); else buildExpense();
+    if (VOICE) { buildReport(); $('title').textContent = '音声で出張の報告'; }
     // 旅費申請の画面では、押すと出張報告へ進む（まだ送らない）。報告だけ開いたときは送るボタン
-    $('send').textContent = (mode === 'report') ? 'この内容で送る' : '次へ（出張報告を書く）';
-    if ($('r_note')) $('r_note').classList.toggle('hide', mode !== 'report');
+    $('send').textContent = (mode === 'report' || VOICE) ? 'この内容で送る' : '次へ（出張報告を書く）';
+    if ($('r_note')) $('r_note').classList.toggle('hide', mode !== 'report' || VOICE);
     $('form').classList.remove('hide');
 
     function failed(e) {
@@ -1435,6 +1437,16 @@ body { background: #fff; }
     };
 
     function doSend() {
+      if (VOICE) {   // 1ページなので、旅費申請と出張報告を1回で送る
+        var vr = expenseText();
+        if (vr.err) { alert(vr.err); return; }
+        var vrr = reportText();
+        if (vrr.err) { alert(vrr.err); return; }
+        remember();
+        if (PREVIEW) { console.log(vr.text + '\n\n' + vrr.text); show('プレビューのため送信していません。'); return; }
+        sendText(vr.text, vrr.text);
+        return;
+      }
       if (mode !== 'report') {
         var r = expenseText();
         if (r.err) { alert(r.err); return; }
@@ -2403,7 +2415,7 @@ body { background: #fff; }
     wb.textContent = key + 'が未入力です。このまま進めますか？';
     wb.classList.remove('hide');
     if (!sb.getAttribute('data-label')) sb.setAttribute('data-label', sb.textContent);
-    sb.textContent = 'このまま次へ進む';
+    sb.textContent = /[?&]t=voice/.test(location.search) ? 'このまま送る' : 'このまま次へ進む';
     e.stopPropagation(); e.preventDefault();
   }, true);
 
@@ -2970,6 +2982,396 @@ body { background: #fff; }
   var all = function () { [].forEach.call(box.children, prep); };
   all();
   new MutationObserver(function () { setTimeout(all, 0); }).observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+})();
+</script>
+
+<script>
+/* ===== 音声で報告（?t=voice のときだけ。2026-12 追加） =====
+   ボタンを押している間だけ録音し、離したら文字にして（Gemini）、その文からAIが欄を埋める（Claude）。
+   録音できない機種では、キーボードの音声入力で話してもらう。
+   埋まらなかった欄は赤枠・黄色にして、そのまま書いてもらう */
+(function () {
+  if (!/[?&]t=voice(&|$)/.test(location.search)) return;
+  var EXEC_URL = 'https://script.google.com/macros/s/AKfycbxs0WXzhbnHdfmlzjYGmGBqtN4SPxKATK18uD8O4lhX9lL9FuJ3paP775mjoQwfwDJO/exec';
+  var MEANS = ['飛行機', '新幹線', '在来線', 'タクシー', 'バス', '船舶', '車'];
+  var MARU = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+  var MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/><path d="M8 21h8"/></svg>';
+  var $ = function (id) { return document.getElementById(id); };
+  var each = function (l, f) { Array.prototype.forEach.call(l || [], f); };
+  var val = function (el) { return el ? String(el.value || '').trim() : ''; };
+  var fire = function (el, t) { try { el.dispatchEvent(new Event(t, { bubbles: true })); } catch (e) {} };
+  var on = function (c, q) { var b = c.querySelector(q + ' .on'); return b ? b.getAttribute('data-v') : ''; };
+  var shown = function (el) { return !!el && !el.closest('.hide'); };
+  var isoOk = function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')); };
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  function token() { try { return (window.liff && liff.getAccessToken) ? (liff.getAccessToken() || '') : ''; } catch (e) { return ''; } }
+  function today() { var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+
+  var st = document.createElement('style');
+  st.textContent =
+    '#bprog{display:none !important}' +   // 1ページなので、進み具合の帯は出さない
+    '#v_box{margin-bottom:12px}' +
+    '#form.v-wait #expense,#form.v-wait #report,#form.v-wait #send{display:none !important}' +   // 読み取るまでは下の欄を出さない
+    '#report textarea#r_all{min-height:150px}' +
+    '#form .bad,#form .need{background-color:#FFF4C2 !important}' +   // 足りない欄は赤枠＋黄色
+    '.v-hold{display:flex;flex-direction:column;align-items:center;gap:10px;padding:22px 12px 18px;border-radius:14px;' +
+    'background:#F4FAF7;border:1.5px solid #CFE5DA;cursor:pointer;user-select:none;-webkit-user-select:none;' +
+    '-webkit-touch-callout:none;touch-action:none;-webkit-tap-highlight-color:transparent}' +
+    '.v-hold .v-mic{width:84px;height:84px;border-radius:50%;background:var(--brand);color:#fff;display:flex;' +
+    'align-items:center;justify-content:center;box-shadow:0 0 0 12px rgba(14,107,76,.12);transition:transform .15s}' +
+    '.v-hold .v-mic svg{width:40px;height:40px}' +
+    '.v-hold b{font-size:17px;color:var(--brand)}' +
+    '.v-hold span{display:block;font-size:12.5px;color:var(--dim);min-height:18px;line-height:18px}' +
+    '.v-hold.rec{background:#FBEDE9;border-color:#E9C2B9}' +
+    '.v-hold.rec .v-mic{background:#C0392B;transform:scale(1.08);animation:vring 1.2s ease-out infinite}' +
+    '.v-hold.rec b{color:#C0392B}' +
+    '.v-hold.busy{opacity:.7;pointer-events:none}' +
+    '@keyframes vring{0%{box-shadow:0 0 0 0 rgba(192,57,43,.35)}100%{box-shadow:0 0 0 22px rgba(192,57,43,0)}}' +
+    '#v_text{min-height:110px;margin-top:12px;font-size:16px}' +
+    '#v_read{margin-top:10px}' +
+    '.v-note{font-size:12px;margin:8px 2px 0;line-height:1.5;font-weight:700}' +
+    '.v-note.ok{color:#0E6B4C}.v-note.ng{color:#B26B5E}' +
+    '';
+  document.head.appendChild(st);
+
+
+  function setup() {
+    var form = $('form');
+    if (!form || $('v_box')) return;
+    var box = document.createElement('div');
+    box.id = 'v_box';
+    box.innerHTML = '<div class="v-hold" id="v_hold"><div class="v-mic">' + MIC + '</div>' +
+      '<b id="v_holdb">押しながら話す</b><span id="v_holds"></span></div>' +
+      '<textarea id="v_text" placeholder="話した内容がここに入ります"></textarea>' +
+      '<button type="button" class="submit" id="v_read">読み取る</button><div class="v-note" id="v_note"></div>';
+    form.insertBefore(box, form.firstChild);
+    form.classList.add('v-wait');
+    // AI申請サポートは使わない（足りないところは赤枠の欄に書いてもらう）
+    var ai = $('r_ai');
+    if (ai && ai.parentNode) ai.parentNode.classList.add('hide');
+    if ($('r_aihint')) $('r_aihint').classList.add('hide');
+    $('v_read').onclick = read;
+    $('v_text').addEventListener('input', function () { this.classList.remove('bad'); });
+    var h = $('v_hold');
+    h.addEventListener('pointerdown', holdStart);
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { h.addEventListener(ev, holdEnd); });
+    h.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });   // 長押しの文字選択・メニューを出さない
+    h.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  }
+
+  /* ---------- 押している間だけ録音する ---------- */
+  var REC = { on: false, want: false, mr: null, stream: null, chunks: [], t0: 0, tick: null, max: null };
+  function holdUI(state, sub) {
+    var h = $('v_hold');
+    h.classList.toggle('rec', state === 'rec');
+    h.classList.toggle('busy', state === 'busy');
+    $('v_holdb').textContent = state === 'rec' ? '話しています' : state === 'busy' ? '文字にしています…' : '押しながら話す';
+    $('v_holds').textContent = sub || '';
+  }
+  function stopTracks() { try { REC.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} REC.stream = null; }
+  /* 録音できない機種：キーボードのマイクで話してもらう */
+  function noRec() {
+    holdUI('', 'キーボードのマイクで話してください');
+    try { $('v_text').focus(); } catch (e) {}
+  }
+  function holdStart(e) {
+    if (e) e.preventDefault();
+    if (busy || REC.on || REC.want) return;
+    var md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia || !window.MediaRecorder) return noRec();
+    REC.want = true;
+    var asked = Date.now();
+    md.getUserMedia({ audio: true }).then(function (s) {
+      // 初めてのときはマイクの許可を聞かれて指が離れるので、もう一度押してもらう
+      if (!REC.want || Date.now() - asked > 1200) {
+        REC.want = false;
+        try { s.getTracks().forEach(function (t) { t.stop(); }); } catch (x) {}
+        holdUI('', 'もう一度、押しながら話してください');
+        return;
+      }
+      var mr;
+      try { mr = new MediaRecorder(s); } catch (x) { REC.want = false; try { s.getTracks().forEach(function (t) { t.stop(); }); } catch (y) {} return noRec(); }
+      REC.stream = s; REC.chunks = []; REC.mr = mr;
+      mr.ondataavailable = function (ev) { if (ev.data && ev.data.size) REC.chunks.push(ev.data); };
+      mr.onstop = holdDone;
+      mr.start();
+      REC.on = true; REC.t0 = Date.now();
+      var show = function () {
+        var sec = Math.floor((Date.now() - REC.t0) / 1000);
+        holdUI('rec', Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60) + '　離すと終了');
+      };
+      show();
+      REC.tick = setInterval(show, 500);
+      REC.max = setTimeout(holdEnd, 180000);   // 長くても3分で止める
+    }).catch(function () { REC.want = false; noRec(); });
+  }
+  function holdEnd() {
+    REC.want = false;
+    if (!REC.on) return;
+    REC.on = false;
+    clearInterval(REC.tick); clearTimeout(REC.max);
+    try { REC.mr.stop(); } catch (e) { holdDone(); }
+  }
+  function holdDone() {
+    stopTracks();
+    var ms = Date.now() - REC.t0;
+    var blob = new Blob(REC.chunks, { type: (REC.mr && REC.mr.mimeType) || 'audio/webm' });
+    if (ms < 800 || !blob.size) { holdUI('', '押したまま話してください'); return; }
+    holdUI('busy');
+    toWav(blob).then(function (a) { read(a); }, function () { holdUI('', '録音を読み込めませんでした。もう一度お試しください。'); });
+  }
+
+  /* 録音を、16kHz・モノラルのWAVにして送る（機種ごとの録音形式の違いをなくし、軽くする） */
+  function abuf(b) { return b.arrayBuffer ? b.arrayBuffer() : new Response(b).arrayBuffer(); }
+  function b64(buf) {
+    var s = '', u = new Uint8Array(buf), n = 0x8000;
+    for (var i = 0; i < u.length; i += n) s += String.fromCharCode.apply(null, u.subarray(i, i + n));
+    return btoa(s);
+  }
+  function wav(f32, rate) {
+    var len = f32.length, dv = new DataView(new ArrayBuffer(44 + len * 2));
+    var w = function (o, t) { for (var i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); dv.setUint32(4, 36 + len * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    w(36, 'data'); dv.setUint32(40, len * 2, true);
+    for (var i = 0; i < len; i++) { var x = Math.max(-1, Math.min(1, f32[i])); dv.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7FFF, true); }
+    return dv.buffer;
+  }
+  function toWav(blob) {
+    return abuf(blob).then(function (ab) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      var OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      if (!AC || !OAC) throw new Error('no audio');
+      var ac = new AC();
+      return new Promise(function (ok, ng) { var pr = ac.decodeAudioData(ab.slice(0), ok, ng); if (pr && pr.catch) pr.catch(function () {}); }).then(function (buf) {
+        try { ac.close(); } catch (e) {}
+        var rate = 16000, oc = new OAC(1, Math.max(1, Math.ceil(buf.duration * rate)), rate);
+        var src = oc.createBufferSource();
+        src.buffer = buf; src.connect(oc.destination); src.start(0);
+        return new Promise(function (ok) { var p = oc.startRendering(); if (p && p.then) p.then(ok); else oc.oncomplete = function (e) { ok(e.renderedBuffer); }; });
+      }).then(function (r) { return { mime: 'audio/wav', data: b64(wav(r.getChannelData(0), 16000)) }; });
+    }).catch(function () {
+      // 変換できないときは、録ったままの形式で送る
+      return abuf(blob).then(function (ab) { return { mime: String(blob.type || 'audio/webm').split(';')[0], data: b64(ab) }; });
+    });
+  }
+
+  function ask(payload) {
+    if (window.__voiceReadStub) return window.__voiceReadStub(payload);   // デモ画面用
+    payload.type = 'voice_read';
+    payload.accessToken = token();
+    return fetch(EXEC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) })
+      .then(function (r) { return r.json(); });
+  }
+
+  var busy = false;
+  /* audio があれば録音を文字にしてから、なければ欄の文から読み取る。
+     2回目からは、手で直した欄を消さないように、空いている欄・赤枠の欄だけ埋める */
+  function read(audio) {
+    if (busy) return;
+    if (audio && audio.type) audio = null;   // ボタンから呼ばれたとき
+    var text = val($('v_text'));
+    if (!text && !audio) { $('v_text').classList.add('bad'); try { $('v_text').focus(); } catch (e) {} return; }
+    var btn = $('v_read'), label = btn.textContent, note = $('v_note');
+    var more = !$('form').classList.contains('v-wait');
+    busy = true; btn.disabled = true; btn.textContent = '読み取り中…（数秒かかります）';
+    if (audio) holdUI('busy');
+    note.className = 'v-note'; note.textContent = '';
+    ask({ text: text, audio: audio || null, today: today() })
+      .then(function (j) {
+        if (j && j.text != null) { $('v_text').value = String(j.text); $('v_text').classList.remove('bad'); }
+        if (!j || !j.ok || !j.data) throw new Error('ng');
+        $('form').classList.remove('v-wait');
+        return apply(j.data, more);
+      })
+      .then(function () {
+        var n = check();
+        note.className = 'v-note ok';
+        note.textContent = n ? '読み取りました。足りないところは赤枠です。' : '読み取りました。';
+      })
+      .catch(function () {
+        $('form').classList.remove('v-wait');   // 読み取れなくても、手で入力できるように欄は出す
+        note.className = 'v-note ng';
+        note.textContent = '読み取れませんでした。もう一度お試しいただくか、下の欄に入力してください。';
+      })
+      .then(function () { busy = false; btn.disabled = false; btn.textContent = label; holdUI(''); });
+  }
+
+  /* 入れてよいか：はじめて読むときは入れる。読み直しのときは、空いている欄・赤枠の欄だけ */
+  function free(el, more) {
+    if (!el) return false;
+    if (!more) return true;
+    var v = el.classList.contains('dfield') ? el.getAttribute('data-from') : val(el);
+    return !v || el.classList.contains('bad');
+  }
+  function put(el, v, more) {
+    v = String(v == null ? '' : v).trim();
+    if (!el || !v || !free(el, more)) return;
+    el.value = v; fire(el, 'input'); fire(el, 'change');
+    el.classList.remove('bad', 'need', 'auto');
+  }
+  function blur() { try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {} }
+
+  /* 会社・出張者：前回の名前が入っているので、空のときだけ入れる */
+  function fillList(which, names) {
+    names = (names || []).map(function (x) { return String(x || '').trim(); }).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).slice(0, 12);
+    var box = $(which === 'co' ? 'x_cos' : 'x_pes');
+    if (!box || !names.length) return;
+    var cur = [];
+    each(box.querySelectorAll('input'), function (el) { if (val(el)) cur.push(val(el)); });
+    if (cur.length) return;
+    names.forEach(function (n, i) {
+      var list = box.querySelectorAll('input'), el = list[i];
+      if (!el) { $(which === 'co' ? 'x_coAdd' : 'x_peAdd').click(); blur(); list = box.querySelectorAll('input'); el = list[list.length - 1]; }
+      el.value = n; fire(el, 'input'); el.classList.remove('bad');
+    });
+  }
+
+  /* 日付の欄は、画面のカレンダーを使って入れる（期間を決めたときの処理もそのまま動く） */
+  function pickRange(el, from, to) {
+    if (!el || !isoOk(from)) return Promise.resolve();
+    to = isoOk(to) && to >= from ? to : from;
+    el.click();
+    [from, to].forEach(function (iso) {
+      var y = +iso.slice(0, 4), m = +iso.slice(5, 7);
+      for (var k = 0; k < 40; k++) {
+        var t = ($('cal_title').textContent || '').match(/(\d+)年(\d+)月/);
+        if (!t) break;
+        var cur = (+t[1]) * 12 + (+t[2]), goal = y * 12 + m;
+        if (cur === goal) break;
+        $(cur < goal ? 'cal_next' : 'cal_prev').click();
+      }
+      var c = $('cal_g').querySelector('[data-iso="' + iso + '"]');
+      if (c) c.click();
+    });
+    $('cal_ok').click();
+    el.classList.remove('bad', 'need', 'auto');
+    return wait(60);
+  }
+  function setDay(el, iso, more) {
+    if (!el || !isoOk(iso) || !free(el, more)) return;
+    el.setAttribute('data-from', iso); el.setAttribute('data-to', iso); el.setAttribute('data-touched', '1');
+    el.textContent = Number(iso.slice(5, 7)) + '月' + Number(iso.slice(8, 10)) + '日';
+    el.classList.remove('empty', 'bad', 'need', 'auto');
+  }
+
+  /* 移動1件ぶん */
+  function fillSeg(card, x, more) {
+    var mean = MEANS.indexOf(x.mean) >= 0 ? x.mean : '';
+    var step = Promise.resolve();
+    if (mean && (!on(card, '.s-mean') || !more)) {
+      step = step.then(function () {
+        var sel = card.querySelector('.s-meansel');
+        if (sel) { if (sel.value !== mean) { sel.value = mean; fire(sel, 'change'); } }
+        else { var b = card.querySelector('.s-mean button[data-v="' + mean + '"]'); if (b && !b.classList.contains('on')) b.click(); }
+        return wait(150);
+      });
+    }
+    return step.then(function () {
+      var pb = card.querySelector('.s-pay button[data-v="' + x.pay + '"]');
+      if (pb && !pb.classList.contains('on') && !more) { pb.click(); return wait(60); }
+    }).then(function () {
+      setDay(card.querySelector('.s-date'), x.date, more);
+      put(card.querySelector('.s-from'), x.from, more);
+      put(card.querySelector('.s-to'), x.to, more);
+      if (shown(card.querySelector('.s-name'))) put(card.querySelector('.s-name'), x.name, more);
+      var cs = card.querySelector('.s-clssel');
+      if (cs && x.cls && [].some.call(cs.options, function (o) { return o.value === x.cls; }) && free(cs, more)) {
+        cs.value = x.cls; fire(cs, 'change'); cs.classList.remove('bad');
+      }
+    });
+  }
+  function fillStay(card, x, more) {
+    var p = card.querySelector('.h-period');
+    var step = (isoOk(x.from) && free(p, more)) ? pickRange(p, x.from, x.to) : Promise.resolve();
+    return step.then(function () { put(card.querySelector('.h-name'), x.name, more); });
+  }
+
+  function apply(d, more) {
+    d = d || {};
+    fillList('co', d.company ? [d.company] : []);
+    fillList('pe', d.people || []);
+    var step = Promise.resolve();
+    if (isoOk(d.from) && free($('e_period'), more)) step = step.then(function () { return pickRange($('e_period'), d.from, d.to); });
+    return step.then(function () {
+      var k = $('x_kubun');
+      if (k && d.kubun && [].some.call(k.options, function (o) { return o.value === d.kubun; }) && free(k, more)) { k.value = d.kubun; fire(k, 'change'); k.classList.remove('bad'); }
+      put($('e_place'), d.place, more);
+      // 移動：足りなければカードを足して、上から順に入れる
+      var segs = (d.segs || []).slice(0, 12), i = 0;
+      var nextSeg = function () {
+        if (i >= segs.length) return Promise.resolve();
+        var box = $('e_segs');
+        var card = box.children[i];
+        var p = Promise.resolve();
+        if (!card) { $('e_addseg').click(); p = wait(300); }
+        var idx = i++;
+        return p.then(function () { return fillSeg($('e_segs').children[idx], segs[idx] || {}, more); }).then(nextSeg);
+      };
+      return nextSeg();
+    }).then(function () {
+      var stays = (d.stays || []).slice(0, 8), i = 0;
+      if (!stays.length || !shown($('e_stays'))) return;
+      var nextStay = function () {
+        if (i >= stays.length) return Promise.resolve();
+        var idx = i++, p = Promise.resolve();
+        if (!$('e_stays').children[idx]) { $('e_addstay').click(); p = wait(150); }
+        return p.then(function () { return fillStay($('e_stays').children[idx], stays[idx] || {}, more); }).then(nextStay);
+      };
+      return nextStay();
+    }).then(function () {
+      // 出張内容：まとめて1つの欄に入れる。AIが入れたままなら、読み直しで入れ替える
+      var body = String(d.body || '').trim();
+      var all = document.querySelector('#r_mode [data-v="all"]');
+      if (body && all && shown($('r_modebox')) && !more) all.click();
+      var r = $('r_all');
+      if (body && r && (!val(r) || !more)) {
+        r.value = body; fire(r, 'input'); r.classList.remove('bad');
+        r.style.height = 'auto'; r.style.height = Math.max(150, r.scrollHeight + 4) + 'px';
+      }
+    });
+  }
+
+  /* 埋まっていない欄を赤枠・黄色にする。いくつあったかを返す */
+  function check() {
+    var qs = [];
+    var mark = function (el) { if (el) el.classList.add('bad'); };
+    var need = function (label, els) { qs.push(label); (els || []).forEach(mark); };
+    var names = function (id) { var n = 0; each($(id).querySelectorAll('input'), function (el) { if (val(el)) n++; }); return n; };
+    if (!names('x_cos')) need('会社名', [$('x_cos').querySelector('input')]);
+    if (!names('x_pes')) need('出張者のお名前', [$('x_pes').querySelector('input')]);
+    if (!$('e_period').getAttribute('data-from')) need('出張期間（いつからいつまでか）', [$('e_period')]);
+    if (!$('x_kubun').value) need('出張区分（近距離・遠距離・海外のどれか）', [$('x_kubun')]);
+    if (!val($('e_place'))) need('出張先', [$('e_place')]);
+    var any = false;
+    each($('e_segs').children, function (c, i) {
+      var m = on(c, '.s-mean'), miss = [], els = [];
+      var from = c.querySelector('.s-from'), to = c.querySelector('.s-to'), nm = c.querySelector('.s-name'), cs = c.querySelector('.s-clssel');
+      if (!m) {
+        if (val(from) || val(to)) { miss.push('手段'); els.push(c.querySelector('.s-meansel')); }
+        else return;   // 何も入っていないカードは聞かない
+      }
+      any = true;
+      if (!c.querySelector('.s-date').getAttribute('data-from')) { miss.push('利用日'); els.push(c.querySelector('.s-date')); }
+      if (shown(from) && (!val(from) || !val(to))) { miss.push('出発地・到着地'); if (!val(from)) els.push(from); if (!val(to)) els.push(to); }
+      if (shown(nm) && !val(nm)) { miss.push(m === '新幹線' ? '列車名' : '便名'); els.push(nm); }
+      if (shown(cs) && !cs.value) { miss.push('座席クラス'); els.push(cs); }
+      if (!miss.length) return;
+      var head = '移動' + MARU.charAt(i) + (m ? '（' + m + (val(from) || val(to) ? '　' + (val(from) || '？') + '→' + (val(to) || '？') : '') + '）' : '');
+      need(head + 'の' + miss.join('・'), els);
+    });
+    if (!any) need('移動の手段と区間（例：東京から新大阪まで新幹線）', [$('e_segs').querySelector('.s-meansel')]);
+    if (shown($('e_stays'))) each($('e_stays').children, function (c, i) {
+      var hn = c.querySelector('.h-name');
+      if (shown(hn) && !val(hn)) need('宿泊' + MARU.charAt(i) + 'のホテル名', [hn]);
+    });
+    if (!val($('r_all')) && shown($('r_all'))) need('出張内容（どこを訪問して、何をしたか）', [$('r_all')]);
+    return qs.length;
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);
+  else setup();
 })();
 </script>
 
