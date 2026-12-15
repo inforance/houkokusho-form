@@ -560,6 +560,7 @@ body { background: #fff; }
     q[decodeURIComponent(p.slice(0, i))] = decodeURIComponent(p.slice(i + 1).replace(/\+/g, ' '));
   });
   var mode = (q.t === 'report') ? 'report' : 'expense';
+  var RF = (q.t === 'rfirst');   // 出張報告を先に書いて、あとから旅費申請（メニューの「出張の報告（仕事内容から）」）
 
   var MEANS = ['飛行機', '新幹線', '在来線', 'タクシー', 'バス', '船舶', '車'];
   var PAY    = ['個人', '法人', '支払なし'];   // 既定は個人（日帰り出張くんと同じ呼び方）
@@ -1298,9 +1299,10 @@ body { background: #fff; }
     }
     setupCal();
     if (mode === 'report') buildReport(); else buildExpense();
+    if (RF) { $('expense').classList.add('hide'); buildReport(); mode = 'report'; }
     // 旅費申請の画面では、押すと出張報告へ進む（まだ送らない）。報告だけ開いたときは送るボタン
-    $('send').textContent = (mode === 'report') ? 'この内容で送る' : '次へ（出張報告を書く）';
-    if ($('r_note')) $('r_note').classList.toggle('hide', mode !== 'report');
+    $('send').textContent = RF ? '次へ（旅費申請を書く）' : (mode === 'report') ? 'この内容で送る' : '次へ（出張報告を書く）';
+    if ($('r_note')) $('r_note').classList.toggle('hide', mode !== 'report' || RF);
     $('form').classList.remove('hide');
 
     function failed(e) {
@@ -1369,7 +1371,46 @@ body { background: #fff; }
       if ($('r_note')) $('r_note').classList.add('hide');
       window.scrollTo(0, 0);
     }
-    $('ctx').onclick = function () { if ($('ctx').classList.contains('back')) toExpense(); };
+    $('ctx').onclick = function () {
+      if (!$('ctx').classList.contains('back')) return;
+      if (RF) rfBack(); else toExpense();
+    };
+
+    /* ===== 出張報告を先に書くとき（RF） =====
+       出張報告 →「次へ」→ 旅費申請 →「この内容で送る」で、両方を1回で送る。
+       旅費申請の欄は、書いた出張報告からAIが先に埋めておく（音声で入力と同じ仕組み） */
+    var rfReport = '';
+    function rfExpense() {
+      mode = 'expense';
+      $('report').classList.add('hide');
+      if ($('chat')) $('chat').classList.add('hide');
+      $('expense').classList.remove('hide');
+      $('title').textContent = '旅費申請';
+      var k = $('ctx').querySelector('.k');
+      if (k && k.firstChild) k.firstChild.nodeValue = 'お預かりした出張報告';
+      var b = reportBody().join(' ').replace(/\s+/g, ' ');
+      $('ctxv').textContent = b.length > 40 ? b.slice(0, 40) + '…' : b;
+      $('ctx').classList.remove('hide');
+      $('ctx').classList.add('back');            // 帯を押したら出張報告に戻れる
+      $('ctxbk').classList.remove('hide');
+      $('send').disabled = false;
+      $('send').textContent = 'この内容で送る';
+      $('send').classList.remove('hide');
+      if ($('r_note')) $('r_note').classList.add('hide');
+      window.scrollTo(0, 0);
+      if (window.__vFromReport) window.__vFromReport(reportBody().join('\n'));
+    }
+    function rfBack() {
+      mode = 'report';
+      $('expense').classList.add('hide');
+      $('report').classList.remove('hide');
+      $('title').textContent = '出張報告';
+      $('ctx').classList.add('hide');
+      $('send').disabled = false;
+      $('send').textContent = '次へ（旅費申請を書く）';
+      $('send').classList.remove('hide');
+      window.scrollTo(0, 0);
+    }
 
     var sending = false;
     var pending = '';   // 旅費申請の本文。出張報告まで書いてもらってから送る
@@ -1435,6 +1476,22 @@ body { background: #fff; }
     };
 
     function doSend() {
+      if (RF) {
+        if (mode === 'report') {   // 出張報告を書き終えたら、旅費申請へ（まだ送らない）
+          var fr = reportText();
+          if (fr.err) { alert(fr.err); return; }
+          if (rAi === 'on' && !enough()) { chatStart(); return; }   // ページの中で聞いてから旅費申請へ
+          rfReport = fr.text;
+          rfExpense();
+          return;
+        }
+        var fe = expenseText();
+        if (fe.err) { alert(fe.err); return; }
+        remember();
+        if (PREVIEW) { console.log(fe.text + '\n\n' + rfReport); show('プレビューのため送信していません。'); return; }
+        sendText(fe.text, rfReport);   // 旅費申請＋出張報告を1回で
+        return;
+      }
       if (mode !== 'report') {
         var r = expenseText();
         if (r.err) { alert(r.err); return; }
@@ -1600,6 +1657,7 @@ body { background: #fff; }
       L.push('出張内容：');
       L.push(t);
       var rp = L.join('\n');
+      if (RF) { rfReport = rp; rfExpense(); return; }   // 出張報告が先のときは、このあと旅費申請
       if (PREVIEW) { console.log((pending ? pending + '\n\n' : '') + rp); show('プレビューのため送信していません。'); return; }
       if (pending) sendText(pending, rp); else sendText(rp);
     };
@@ -2403,7 +2461,7 @@ body { background: #fff; }
     wb.textContent = key + 'が未入力です。このまま進めますか？';
     wb.classList.remove('hide');
     if (!sb.getAttribute('data-label')) sb.setAttribute('data-label', sb.textContent);
-    sb.textContent = 'このまま次へ進む';
+    sb.textContent = /[?&]t=rfirst/.test(location.search) ? 'このまま送る' : 'このまま次へ進む';
     e.stopPropagation(); e.preventDefault();
   }, true);
 
@@ -2981,6 +3039,7 @@ body { background: #fff; }
    埋まらなかった欄は赤枠・黄色にして、そのまま書いてもらう */
 (function () {
   if (/[?&]t=report(&|$)/.test(location.search)) return;   // 出張報告だけ開いたときは出さない
+  var RF = /[?&]t=rfirst(&|$)/.test(location.search);       // 出張報告が先のときは、出張報告の画面に出す
   var EXEC_URL = 'https://script.google.com/macros/s/AKfycbxs0WXzhbnHdfmlzjYGmGBqtN4SPxKATK18uD8O4lhX9lL9FuJ3paP775mjoQwfwDJO/exec';
   var MEANS = ['飛行機', '新幹線', '在来線', 'タクシー', 'バス', '船舶', '車'];
   var MARU = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
@@ -3020,7 +3079,7 @@ body { background: #fff; }
 
 
   function setup() {
-    var ex = $('expense');
+    var ex = $(RF ? 'report' : 'expense');
     if (!ex || $('v_box')) return;
     var box = document.createElement('div');
     box.id = 'v_box';
@@ -3152,25 +3211,25 @@ body { background: #fff; }
   function note(t, cls) { var n = $('v_note'); n.className = 'v-note' + (cls ? ' ' + cls : ''); n.textContent = t || ''; }
   /* audio があれば録音を文字にしてから、なければ欄の文から読み取る。
      2回目からは、手で直した欄を消さないように、空いている欄・赤枠の欄だけ埋める */
-  function read(audio) {
+  function read(audio, from) {
     if (busy) return;
     if (audio && audio.type) audio = null;   // ボタンから呼ばれたとき
-    var text = val($('v_text'));
+    var text = from || val($('v_text'));
     if (!text && !audio) { $('v_text').classList.add('bad'); try { $('v_text').focus(); } catch (e) {} return; }
     var btn = $('v_read'), label = btn.textContent;
     var more = done1;   // 2回目からは、手で直した欄を消さない
     busy = true; btn.disabled = true; btn.textContent = '読み取り中…（数秒かかります）';
     holdUI('busy');
-    note('');
+    note(from ? '出張報告の内容から入力しています…' : '');
     ask({ text: text, audio: audio || null, today: today() })
       .then(function (j) {
-        if (j && j.text != null) { $('v_text').value = String(j.text); $('v_text').classList.remove('bad'); }
+        if (!from && j && j.text != null) { $('v_text').value = String(j.text); $('v_text').classList.remove('bad'); }
         if (!j || !j.ok || !j.data) throw new Error('ng');
         done1 = true;
-        return apply(j.data, more);
+        return apply(j.data, more, !!from);
       })
       .then(function () {
-        var n = check();
+        var n = shown($('expense')) ? check() : 0;   // 旅費申請がまだ隠れているときは、そこへ進んでから知らせる
         note(n ? '読み取りました。足りないところは赤枠です。' : '読み取りました。', 'ok');
       })
       .catch(function () {
@@ -3269,7 +3328,7 @@ body { background: #fff; }
     return step.then(function () { put(card.querySelector('.h-name'), x.name, more); });
   }
 
-  function apply(d, more) {
+  function apply(d, more, noBody) {
     d = d || {};
     fillList('co', d.company ? [d.company] : []);
     fillList('pe', d.people || []);
@@ -3305,7 +3364,7 @@ body { background: #fff; }
       // 出張内容：次の出張報告の「まとめて報告」の欄に入れておく
       var body = String(d.body || '').trim();
       var r = $('r_all');
-      if (body && r && (!val(r) || !more)) { r.value = body; fire(r, 'input'); r.classList.remove('bad'); vBody = true; }
+      if (body && r && !noBody && (!val(r) || !more)) { r.value = body; fire(r, 'input'); r.classList.remove('bad'); vBody = true; }
     });
   }
 
@@ -3357,6 +3416,18 @@ body { background: #fff; }
     });
     return qs.length;
   }
+
+  /* 出張報告が先のとき：旅費申請へ進んだら、ボタンもそちらへ移し、書いた出張報告から欄を埋める。
+     音声ですでに埋めていれば、足りない欄を知らせるだけ */
+  window.__vFromReport = function (text) {
+    var box = $('v_box'), ex = $('expense');
+    if (box && ex && box.parentNode !== ex) ex.insertBefore(box, ex.firstChild);
+    if (done1) { var n = check(); note(n ? '足りないところは赤枠です。' : '', n ? 'ok' : ''); return; }
+    text = String(text || '').trim();
+    if (!text) return;
+    note('出張報告の内容から入力しています…');
+    read(null, text);
+  };
 
   var go = function () { setup(); watchReport(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go);
