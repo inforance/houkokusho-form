@@ -1382,19 +1382,20 @@
       if (PREVIEW) { console.log(draft); show('プレビューのため送信していません。'); return; }
       $('send').disabled = true;
       $('send').textContent = '送信中…';
-      // 受付の返事を待ってから閉じる（返事の前に閉じると、失敗しても何も残らないため）。
+      // 送信の失敗は、たいてい1秒以内にわかる。送ってから6秒たって失敗がなければ、届いたとみなして閉じる
+      // （受付は台帳とカードまで終えてから返事をするので、返事を待つと長い。閉じたあとも受付の処理は続く）。
       // つながらないときは2回まで送り直す。同じ目印なので、受付で二重にはならない。
-      // 30秒たっても返事がないときは、受付には届いて処理中とみなして閉じる。
-      var tries = 0, finished = false;
+      var tries = 0, finished = false, quiet = null;
       function bye() {
         if (IN_LINE) { try { liff.closeWindow(); return; } catch (e) {} }
         sentHere();
       }
-      function finish(fn) { if (finished) return; finished = true; clearTimeout(guard); fn(); }
-      var guard = setTimeout(function () { finish(bye); }, 30000);
+      function finish(fn) { if (finished) return; finished = true; clearTimeout(quiet); fn(); }
       function attempt() {
         tries++;
         if (tries > 1) $('send').textContent = '送信中…（送り直しています）';
+        clearTimeout(quiet);
+        quiet = setTimeout(function () { finish(bye); }, 6000);
         fetch(EXEC_URL, {
           method: 'POST',
           keepalive: true,
@@ -1410,6 +1411,7 @@
           })
           .catch(function () {
             if (finished) return;
+            clearTimeout(quiet);
             if (tries < 3) { setTimeout(attempt, tries * 1500); return; }   // 1.5秒・3秒おいて送り直す
             finish(viaTalk);   // それでも届かないときだけトークへ
           });
