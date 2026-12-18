@@ -1118,6 +1118,22 @@
       if (!b64) { chip.className = 'ph-chip ng'; st.textContent = '読み込めません'; return; }
       if (preview) thumb.src = preview;
       st.textContent = '送信中…';
+      var tries = 0;
+      // 失敗したら自動で2回まで送り直す。それでもだめなら、押すと送り直せる・×で外せる
+      function fail() {
+        if (tries < 3) { setTimeout(up, tries * 2000); return; }
+        chip.className = 'ph-chip ng'; st.textContent = '送れません・押して再送';
+        st.style.cursor = 'pointer';
+        st.onclick = function () { st.onclick = null; st.style.cursor = ''; chip.className = 'ph-chip'; st.textContent = '送信中…'; tries = 0; up(); };
+        if (!chip.querySelector('.x')) {
+          var rx = document.createElement('button');
+          rx.type = 'button'; rx.className = 'x'; rx.textContent = '×';
+          rx.onclick = function () { chip.remove(); };
+          chip.appendChild(rx);
+        }
+      }
+      function up() {
+      tries++;
       fetch(EXEC_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1126,7 +1142,8 @@
       })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-          if (!j.ok || !j.url) { chip.className = 'ph-chip ng'; st.textContent = '送れません'; return; }
+          if (!j.ok || !j.url) { fail(); return; }
+          var ox = chip.querySelector('.x'); if (ox) ox.remove();
           chip.className = 'ph-chip ok';
           chip.setAttribute('data-url', j.url);
           st.textContent = '添付しました';
@@ -1135,7 +1152,9 @@
           x.onclick = function () { chip.remove(); };
           chip.appendChild(x);
         })
-        .catch(function () { chip.className = 'ph-chip ng'; st.textContent = '送れません'; });
+        .catch(function () { fail(); });
+      }
+      up();
     });
   }
 
@@ -1252,6 +1271,9 @@
     if (document.querySelector('.ph-chip:not(.ok):not(.ng)')) {
       return { err: '写真を送っています。少し待ってからもう一度押してください。' };
     }
+    if (document.querySelector('.ph-chip.ng')) {
+      return { err: '送れていない写真があります。写真を押して送り直すか、×で外してから送ってください。' };
+    }
 
     if (first) {
       var shut = first.el.closest && first.el.closest('.row.closed');
@@ -1360,35 +1382,39 @@
       if (PREVIEW) { console.log(draft); show('プレビューのため送信していません。'); return; }
       $('send').disabled = true;
       $('send').textContent = '送信中…';
-      var closed = false, answered = false;
+      // 受付の返事を待ってから閉じる（返事の前に閉じると、失敗しても何も残らないため）。
+      // つながらないときは2回まで送り直す。同じ目印なので、受付で二重にはならない。
+      // 30秒たっても返事がないときは、受付には届いて処理中とみなして閉じる。
+      var tries = 0, finished = false;
       function bye() {
-        closed = true;
         if (IN_LINE) { try { liff.closeWindow(); return; } catch (e) {} }
         sentHere();
       }
-      // 受付が終わるのを待たずに閉じる。送信は keepalive で、画面を閉じたあとも続く
-      var timer = setTimeout(bye, 1200);
-      fetch(EXEC_URL, {
-        method: 'POST',
-        keepalive: true,
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // この形なら事前確認なしで送れる
-        body: JSON.stringify({ type: 'rakuraku', id: draftId, accessToken: liff.getAccessToken(), text: draft, ch: (new URLSearchParams(location.search).get('ch') || '') })
-      })
-        .then(function (r) { return r.json(); })
-        .then(function (j) {
-          clearTimeout(timer);
-          answered = true;
-          if (j.ok) { bye(); return; }
-          if (closed) return;                      // もう閉じたあとなら、何もしない
-          if (j.fallback) { viaTalk(); return; }   // 送信数の上限などで届けられなかったとき
-          failed(j.error || 'error');
+      function finish(fn) { if (finished) return; finished = true; clearTimeout(guard); fn(); }
+      var guard = setTimeout(function () { finish(bye); }, 30000);
+      function attempt() {
+        tries++;
+        if (tries > 1) $('send').textContent = '送信中…（送り直しています）';
+        fetch(EXEC_URL, {
+          method: 'POST',
+          keepalive: true,
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // この形なら事前確認なしで送れる
+          body: JSON.stringify({ type: 'rakuraku', id: draftId, accessToken: liff.getAccessToken(), text: draft, ch: (new URLSearchParams(location.search).get('ch') || '') })
         })
-        .catch(function () {
-          clearTimeout(timer);
-          // 受け取ってもらえたか分からないまま送り直すと、台帳に同じ出張が2行立つ。
-          // まだ閉じていないときだけ、従来の送り方に切り替える
-          if (!answered && !closed) viaTalk();
-        });
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (finished) return;
+            if (j && j.ok) { finish(bye); return; }
+            if (j && j.fallback) { finish(viaTalk); return; }   // 本人確認ができないときなど
+            finish(function () { failed((j && j.error) || 'error'); });
+          })
+          .catch(function () {
+            if (finished) return;
+            if (tries < 3) { setTimeout(attempt, tries * 1500); return; }   // 1.5秒・3秒おいて送り直す
+            finish(viaTalk);   // それでも届かないときだけトークへ
+          });
+      }
+      attempt();
     };
     $('form').classList.remove('hide');
   }
