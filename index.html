@@ -1306,6 +1306,8 @@ body { background: #fff; }
     $('form').classList.remove('hide');
 
     function failed(e) {
+      sending = false;
+      if (lastSend && lastSend.report) pending = lastSend.text;   // 押し直したときに旅費申請が抜けないように
       $('send').disabled = false;
       $('send').textContent = 'この内容で送る';
       show('送信できませんでした。もう一度お試しください。（' + e + '）');
@@ -1413,6 +1415,7 @@ body { background: #fff; }
     }
 
     var sending = false;
+    var lastSend = null;   // 直前に送ろうとした中身（失敗したときに戻す）
     var pending = '';   // 旅費申請の本文。出張報告まで書いてもらってから送る
     function chParam() { return (new URLSearchParams(location.search).get('ch') || ''); }
     function body(text, id, report) {
@@ -1427,50 +1430,63 @@ body { background: #fff; }
     function sendText(text, report) {
       if (sending) return;
       sending = true;
+      lastSend = { text: text, report: report || '' };
       pending = '';
       $('send').disabled = true;
       $('send').textContent = '送信中…';
       var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);   // 二重送信よけの目印
-      var closed = false;
-      function bye() { if (!closed) { closed = true; done(); } }
-      // 受付の返事は待たない。カードはトークに届くので、ここで待たせない。
-      // つながらない失敗は1秒以内に分かるので、1.2秒だけ待つ。
-      var timer = setTimeout(bye, 1200);
-      fetch(EXEC_URL, {
-        method: 'POST',
-        keepalive: true,   // 画面を閉じたあとも送信は続く
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: body(text, id, report)
-      })
-        .then(function (res) { return res.json(); })
-        .then(function (j) {
-          clearTimeout(timer);
-          if (j.ok) { bye(); return; }
-          if (j.fallback) { viaTalk(text, report); return; }   // 送信数の上限が近いときなど
-          if (closed) return;
-          sending = false;
-          failed(j.error || 'error');
+      // 受付の返事を待ってから閉じる（返事の前に閉じると、失敗しても何も残らないため）。
+      // つながらないときは2回まで送り直す。同じ目印なので、受付で二重にはならない。
+      // 30秒たっても返事がないときは、受付には届いて処理中とみなして閉じる。
+      var tries = 0, finished = false;
+      function finish(fn) { if (finished) return; finished = true; clearTimeout(guard); fn(); }
+      var guard = setTimeout(function () { finish(done); }, 30000);
+      function attempt() {
+        tries++;
+        if (tries > 1) $('send').textContent = '送信中…（送り直しています）';
+        fetch(EXEC_URL, {
+          method: 'POST',
+          keepalive: true,   // 途中で画面を閉じられても送信は続く
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: body(text, id, report)
         })
-        .catch(function () {
-          clearTimeout(timer);
-          if (closed) return;
-          viaTalk(text, report);   // 受付先につながらないとき
-        });
+          .then(function (res) { return res.json(); })
+          .then(function (j) {
+            if (finished) return;
+            if (j && j.ok) { finish(done); return; }
+            if (j && j.fallback) { finish(function () { viaTalk(text, report); }); return; }   // 本人確認ができないときなど
+            finish(function () { failed((j && j.error) || 'error'); });
+          })
+          .catch(function () {
+            if (finished) return;
+            if (tries < 3) { setTimeout(attempt, tries * 1500); return; }   // 1.5秒・3秒おいて送り直す
+            finish(function () { viaTalk(text, report); });   // それでも届かないときだけトークへ
+          });
+      }
+      attempt();
     }
 
     function photoBusy() {
       return document.querySelectorAll('.phwrap .phs .t:not(.done):not(.ng)').length;
     }
+    function photoNg() {
+      return document.querySelectorAll('.phwrap .phs .t.ng').length;
+    }
+    var PH_NG = '送れていない写真があります。写真の「再送」を押すか、×で外してから送ってください。';
     $('send').onclick = function () {
+      if (photoNg()) { alert(PH_NG); return; }
       if (!photoBusy()) { doSend(); return; }
       var btn = $('send'), old = btn.textContent, t0 = Date.now();
       btn.disabled = true;
       btn.textContent = '写真を送っています…';
       var iv = setInterval(function () {
-        if (photoBusy() && Date.now() - t0 < 25000) return;
+        if (photoBusy() && Date.now() - t0 < 60000) return;
         clearInterval(iv);
         btn.disabled = false;
         btn.textContent = old;
+        // 写真を待たずに送ると、写真が抜けたまま届いてしまう。送らずに知らせる
+        if (photoBusy()) { alert('写真の送信に時間がかかっています。電波のよいところで、もう一度「送る」を押してください。'); return; }
+        if (photoNg()) { alert(PH_NG); return; }
         doSend();
       }, 250);
     };
@@ -1667,11 +1683,16 @@ body { background: #fff; }
       if (!pending || sending) return;
       var text = pending;
       pending = '';
-      try {
-        fetch(EXEC_URL, { method: 'POST', keepalive: true,
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: body(text, 'x' + Date.now().toString(36), '') });
-      } catch (e) { }
+      var data = body(text, 'x' + Date.now().toString(36), '');
+      // 画面を閉じる瞬間は sendBeacon の方が確実に届く。使えないときだけ fetch で送る
+      var beacon = false;
+      try { beacon = !!(navigator.sendBeacon && navigator.sendBeacon(EXEC_URL, new Blob([data], { type: 'text/plain;charset=utf-8' }))); } catch (e) { }
+      if (!beacon) {
+        try {
+          fetch(EXEC_URL, { method: 'POST', keepalive: true,
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: data });
+        } catch (e) { }
+      }
     });
   }).catch(function (e) { show('起動に失敗しました。（' + e + '）'); });
 })();
@@ -2013,6 +2034,17 @@ body { background: #fff; }
       if (name) t.querySelector('.nm').textContent = name;
       function ng(msg) { t.classList.add('ng'); t.querySelector('.st').textContent = msg || '失敗'; }
       if (!b64) { ng(); return; }
+      var tries = 0;
+      // 失敗したら自動で2回まで送り直す。それでもだめなら「再送」を押して送り直せる
+      function fail() {
+        if (tries < 3) { setTimeout(up, tries * 2000); return; }
+        ng('失敗・再送');
+        var st = t.querySelector('.st');
+        st.style.cursor = 'pointer';
+        st.onclick = function () { st.onclick = null; st.style.cursor = ''; t.classList.remove('ng'); st.textContent = '送信中'; tries = 0; up(); };
+      }
+      function up() {
+      tries++;
       fetch(EXEC, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -2035,9 +2067,11 @@ body { background: #fff; }
               t.replaceChild(a, t.querySelector('.nm'));
             }
           }
-          else ng();
+          else fail();
         })
-        .catch(function () { ng(); });
+        .catch(function () { fail(); });
+      }
+      up();
     });
   }
 
