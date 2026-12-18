@@ -1435,15 +1435,16 @@ body { background: #fff; }
       $('send').disabled = true;
       $('send').textContent = '送信中…';
       var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);   // 二重送信よけの目印
-      // 受付の返事を待ってから閉じる（返事の前に閉じると、失敗しても何も残らないため）。
+      // 送信の失敗は、たいてい1秒以内にわかる。送ってから6秒たって失敗がなければ、届いたとみなして閉じる
+      // （受付は台帳とカードまで終えてから返事をするので、返事を待つと長い。閉じたあとも受付の処理は続く）。
       // つながらないときは2回まで送り直す。同じ目印なので、受付で二重にはならない。
-      // 30秒たっても返事がないときは、受付には届いて処理中とみなして閉じる。
-      var tries = 0, finished = false;
-      function finish(fn) { if (finished) return; finished = true; clearTimeout(guard); fn(); }
-      var guard = setTimeout(function () { finish(done); }, 30000);
+      var tries = 0, finished = false, quiet = null;
+      function finish(fn) { if (finished) return; finished = true; clearTimeout(quiet); fn(); }
       function attempt() {
         tries++;
         if (tries > 1) $('send').textContent = '送信中…（送り直しています）';
+        clearTimeout(quiet);
+        quiet = setTimeout(function () { finish(done); }, 6000);
         fetch(EXEC_URL, {
           method: 'POST',
           keepalive: true,   // 途中で画面を閉じられても送信は続く
@@ -1459,6 +1460,7 @@ body { background: #fff; }
           })
           .catch(function () {
             if (finished) return;
+            clearTimeout(quiet);
             if (tries < 3) { setTimeout(attempt, tries * 1500); return; }   // 1.5秒・3秒おいて送り直す
             finish(function () { viaTalk(text, report); });   // それでも届かないときだけトークへ
           });
